@@ -2,7 +2,6 @@ import { create } from 'zustand';
 import { useAuth } from '@/state/auth';
 import { findPlan, isLowerPlan, type BillingStatus, type CheckoutResponse, type PaidPlanId } from '@tayang/shared';
 import { POLL_LIMIT_MS, POLL_MS, WHATSAPP_POLL_MS, billingCheckout, billingErrorCode, billingStatus, type BillingErrorCode } from '@/lib/billing';
-import { track } from '@/lib/analytics';
 
 /** The plans screen: 1 pick, 2 review and pay (starting / waiting / expired / failed), 3 done.
  * `failed` holds an error code, or the raw message of an unexpected failure. */
@@ -191,12 +190,10 @@ export const useBilling = create<BillingStore>((set, get) => {
         const checkout = await billingCheckout(plan);
         if (get().attempt !== attempt) return;
         if (checkout.kind === 'whatsapp') {
-          track('plan whatsapp opened', { plan });
           set({ flow: { phase: 'whatsapp', plan, url: checkout.url, endBefore } });
           pollActivation(attempt, plan, endBefore);
           return;
         }
-        track('plan checkout started', { plan });
         // Rust only answers with a pay link on this API; nothing else is opened.
         if (!checkout.payUrl) {
           set({ flow: { phase: 'failed', plan, error: 'bad_link' } });

@@ -8,7 +8,6 @@ import { Input } from '@/components/ui/input';
 import { useCloudError } from '@/components/SocialAccounts';
 import { locale } from '@/i18n';
 import { cloudErrorCode, redeemGiftCode, type CloudErrorCode } from '@/lib/cloud';
-import { track } from '@/lib/analytics';
 import { useAuth } from '@/state/auth';
 import { useTayangUsage } from '@/state/tayangUsage';
 
@@ -54,12 +53,10 @@ export function GiftCode() {
       const r = await redeemGiftCode(code);
       setGift(r.gift);
       setCode('');
-      track('gift code redeemed', { credits: r.gift.credits, posts: r.gift.posts });
       void useTayangUsage.getState().load();
     } catch (err) {
       const c = cloudErrorCode(err);
       setError(c);
-      track('gift code refused', { reason: c });
     } finally {
       setBusy(false);
     }

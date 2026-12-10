@@ -14,7 +14,6 @@ vi.mock('@/lib/ipc', () => ({
   detectAgents: vi.fn(),
   updateSettings: vi.fn(),
 }));
-vi.mock('@/lib/analytics', () => ({ track: vi.fn() }));
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn().mockResolvedValue(undefined) }));
 
 import * as account from '@/lib/claudeAccount';

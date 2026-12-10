@@ -23,7 +23,6 @@ import {
   engineInstall,
   type EngineProgress,
 } from '@/lib/ipc';
-import { track } from '@/lib/analytics';
 import { useModels } from '@/state/models';
 
 /** The providers offered by name; `other` takes any OpenAI-compatible address. */
@@ -247,7 +246,6 @@ export function ApiSetupDialog({
       }
       try {
         const settings = await apiSave({ provider, baseUrl, model: model.trim(), models: check?.models.length ? check.models : [model.trim()] }, keyArg);
-        track('agent connected', { agent: 'custom', provider });
         // The chat's model menu keeps each agent's last list: read the new provider's models now.
         void useModels.getState().load('custom', true);
         onSaved(settings);

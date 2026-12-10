@@ -30,8 +30,7 @@ import { useProjectTabs, useWorkspace } from '@/state/workspace';
 import { setRenderArgv, useRender } from '@/state/render';
 import { advanceProject } from '@/lib/projectStatus';
 import { cn } from '@/lib/utils';
-import { track, trackError } from '@/lib/analytics';
-import { NOTHING_TO_RENDER, renderErrorKind } from '@/lib/renderErrors';
+import { NOTHING_TO_RENDER } from '@/lib/renderErrors';
 
 const NO_MESSAGES: never[] = [];
 /** How often the file sidebar reads its folders again while the agent works. */
@@ -185,7 +184,6 @@ export function ChatProject({ chatId, draft }: { chatId: string; draft?: string 
       await mediaRender(project.id);
       const info = await mediaProbe(project.id).catch(() => null);
       await advanceProject(project.id, 'rendered');
-      track('video rendered', { by: 'tayang', duration_sec: info?.durationSec ?? null, format: project.format });
       setProject(await updateProject(project.id, { durationSec: info?.durationSec ?? null }));
       useApp.getState().bumpProjects();
       setReloadKey((k) => k + 1);
@@ -196,9 +194,6 @@ export function ChatProject({ chatId, draft }: { chatId: string; draft?: string 
         setRenderError(t('chat.nothingToRender'));
         return;
       }
-      // Grouped by cause: every render error comes from here, so the stack can't tell them apart.
-      const kind = renderErrorKind(message);
-      trackError(e, 'render', { render_error: kind, $exception_fingerprint: `render:${kind}`, $issue_name: `Render failed: ${kind}` });
       // The agent made the project, so it is the one to fix it: tell it what failed, in this chat.
       const asked = askAgentToFixRender(message);
       setRenderError(`${t('chat.couldntRender', { message })}${asked ? ` · ${t('chat.renderSentToAgent')}` : ''}`);
