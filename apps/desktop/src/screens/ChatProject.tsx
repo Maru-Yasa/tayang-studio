@@ -19,10 +19,12 @@ import { TurnRail } from '@/components/TurnRail';
 import { StepBar } from '@/components/StepBar';
 import { stylesFor, useStyles } from '@/components/TemplateChip';
 import { styleContext } from '@/lib/mentions';
-import { getChat, listProjects, mediaProbe, mediaRender, renderCommand, updateProject, type RenderCommand } from '@/lib/ipc';
+import { getChat, listProjects, mediaProbe, mediaRender, previewStatus, renderCommand, updateProject, type RenderCommand } from '@/lib/ipc';
 import { LANGUAGE_NAMES } from '@/i18n';
 import { projectSendOptions } from '@/lib/openProject';
 import { useApp } from '@/state/app';
+import { canCloudRender, useBilling } from '@/state/billing';
+import { runCloudRenderToLocal } from '@/lib/cloud';
 import { headPermission, headQuestion, useChat, type SendOpts } from '@/state/chat';
 import { useUsage } from '@/state/usage';
 import { FILES, PREVIEW, useFittedLayout, useLayout } from '@/state/layout';
@@ -52,8 +54,15 @@ export function ChatProject({ chatId, draft }: { chatId: string; draft?: string 
   const [renderError, setRenderError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [runs, setRuns] = useState<RenderCommand | null>(null);
+  const [hasComposition, setHasComposition] = useState<boolean | null>(null);
   const messages = useChat((s) => s.messages[chatId]) ?? NO_MESSAGES;
   const streaming = useChat((s) => !!s.streaming[chatId]);
+  // Clear renderError automatically after a few seconds.
+  useEffect(() => {
+    if (!renderError) return;
+    const id = setTimeout(() => setRenderError(null), 8000);
+    return () => clearTimeout(id);
+  }, [renderError]);
   const permission = useChat((s) => headPermission(s, chatId));
   const question = useChat((s) => headQuestion(s, chatId));
   const fitted = useFittedLayout(true);
@@ -107,11 +116,20 @@ export function ChatProject({ chatId, draft }: { chatId: string; draft?: string 
         if (alive) setRuns(c);
       })
       .catch(() => alive && setRuns(null));
+    try {
+      previewStatus(project.id)
+        .then((s) => {
+          if (alive) setHasComposition(s === undefined ? true : !!s?.engine);
+        })
+        .catch(() => alive && setHasComposition(false));
+    } catch {
+      if (alive) setHasComposition(true);
+    }
     return () => {
       alive = false;
     };
     // the agent may add tayang.json or node_modules during a turn, and a render installs: refetch on both
-  }, [project?.id, reloadKey]);
+  }, [project?.id, reloadKey, streaming]);
 
   useEffect(() => {
     useUsage.getState().setChatAgent(agent);
@@ -148,6 +166,7 @@ export function ChatProject({ chatId, draft }: { chatId: string; draft?: string 
   const sendOptions = (prompt: MessagePart[]): SendOpts => projectSendOptions(project, agent, prompt);
 
   const send = async (parts: MessagePart[]) => {
+    setRenderError(null);
     const opts = sendOptions(parts);
     // A mentioned style is context for this message; the project keeps its own style and template.
     const ctx = styleContext(parts, await stylesFor(parts, styles));
@@ -182,7 +201,14 @@ export function ChatProject({ chatId, draft }: { chatId: string; draft?: string 
     setRenderError(null);
     useRender.getState().start(project.id, { source: 'tayang' });
     try {
-      await mediaRender(project.id);
+      const useCloud =
+        useApp.getState().settings?.renderTarget === 'cloud' &&
+        canCloudRender(useBilling.getState().status?.plan);
+      if (useCloud) {
+        await runCloudRenderToLocal(project.id, project.durationSec ?? 0);
+      } else {
+        await mediaRender(project.id);
+      }
       const info = await mediaProbe(project.id).catch(() => null);
       await advanceProject(project.id, 'rendered');
       track('video rendered', { by: 'tayang', duration_sec: info?.durationSec ?? null, format: project.format });
@@ -207,6 +233,8 @@ export function ChatProject({ chatId, draft }: { chatId: string; draft?: string 
       useRender.getState().end(project.id);
     }
   };
+
+  const canRender = !!project && (hasComposition === true || !!runs?.render?.length || project.status === 'rendered');
 
   return (
     <div className="flex h-full min-w-0 flex-col">
@@ -240,15 +268,18 @@ export function ChatProject({ chatId, draft }: { chatId: string; draft?: string 
             {project.socialPostId ? t('post.postedLabel') : t('post.action')}
           </Button>
         )}
-        <Button
-          variant="primary"
-          disabled={!project || rendering || streaming}
-          className={project ? '' : 'ml-auto'}
-          onClick={() => void renderVideo()}
-        >
-          {rendering ? t('chat.rendering') : t('chat.render')}
-        </Button>
-        <TraceButton chatId={chatId} />
+        {canRender && (
+          <Button
+            variant="primary"
+            disabled={!project || rendering || streaming}
+            onClick={() => void renderVideo()}
+          >
+            {rendering ? t('chat.rendering') : t('chat.render')}
+          </Button>
+        )}
+        <div className={canRender ? undefined : 'ml-auto'}>
+          <TraceButton chatId={chatId} />
+        </div>
         {project && (
           <button
             type="button"
@@ -352,6 +383,7 @@ export function ChatProject({ chatId, draft }: { chatId: string; draft?: string 
                   reloadKey={reloadKey}
                   onRender={() => void renderVideo()}
                   rendering={rendering}
+                  canRender={canRender}
                 />
               }
             />

@@ -61,3 +61,102 @@ export const PLATFORM_NAMES: Record<string, string> = {
   bluesky: 'Bluesky',
 };
 export const platformName = (p: string) => PLATFORM_NAMES[p] ?? p;
+
+// ---- cloud render (RunPod) ----
+
+export interface RenderRequirements {
+  engines: ['remotion', 'hyperframes'];
+  maxSeconds: number;
+  maxUploadBytes: number;
+  secondsPerCredit: { cpu: number; gpu: number };
+  remotionVersion: string;
+  hyperframesVersion: string;
+  packages: Record<string, string>;
+  tayangJsonExample: { engine: 'remotion'; render: string[] };
+  hyperframesTayangJsonExample: { engine: 'hyperframes'; render: string[] };
+}
+
+export interface RenderQuote {
+  machine: 'cpu' | 'gpu';
+  machineReason: string;
+  credits: number;
+  creditsLeft: number;
+}
+
+export interface RenderJob {
+  id: string;
+  status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+  machine: 'cpu' | 'gpu';
+  progress: number | null;
+  declaredSeconds: number;
+  actualSeconds: number | null;
+  credits: number;
+  creditsRefunded: number;
+  error: string | null;
+  videoUrl: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export const cloudRenderReady = () => invoke<boolean>('cloud_render_ready');
+export const cloudRenderUploadUrl = (sizeBytes: number) => invoke<{ uploadId: string; uploadUrl: string; expiresAt: string }>('cloud_render_upload_url', { sizeBytes });
+export const cloudRenderQuote = (uploadId: string, declaredSeconds: number) => invoke<RenderQuote>('cloud_render_quote', { uploadId, declaredSeconds });
+export const cloudRenderStart = (uploadId: string, declaredSeconds: number, composition?: string, clientRequestId?: string) =>
+  invoke<{ render: RenderJob; creditsCharged: number }>('cloud_render_start', { uploadId, declaredSeconds, composition, clientRequestId });
+export const cloudRenderGet = (renderId: string) => invoke<RenderJob>('cloud_render_get', { renderId });
+export const cloudRenderList = (limit?: number, offset?: number) =>
+  invoke<{ renders: RenderJob[]; total: number }>('cloud_render_list', { limit, offset });
+export const cloudRenderCancel = (renderId: string) => invoke<RenderJob>('cloud_render_cancel', { renderId });
+
+// Project folder zip creation (desktop-only, using Rust)
+export const cloudRenderZip = (projectId: string) =>
+  invoke<{ zipPath: string; sizeBytes: number; durationSec?: number | null }>('cloud_render_zip', { projectId });
+export const cloudRenderUploadFile = (uploadUrl: string, filePath: string) => invoke<void>('cloud_render_upload_file', { uploadUrl, filePath });
+export const cloudRenderDownload = (projectId: string, videoUrl: string, renderId: string) =>
+  invoke<string>('cloud_render_download', { projectId, videoUrl, renderId });
+
+export interface CloudRenderCallbacks {
+  onQuote?: (quote: RenderQuote) => void;
+  onJob?: (job: RenderJob) => void;
+  pollMs?: number;
+}
+
+/**
+ * Zips the project, uploads to R2, starts a cloud render, polls until completion,
+ * and downloads the resulting MP4 into the project's local `renders/` folder.
+ */
+export async function runCloudRenderToLocal(
+  projectId: string,
+  declaredSeconds: number,
+  callbacks?: CloudRenderCallbacks,
+): Promise<{ job: RenderJob; localPath: string | null }> {
+  if (!(await cloudRenderReady())) {
+    throw new Error('cloud_unavailable');
+  }
+  const zip = await cloudRenderZip(projectId);
+  const rawSeconds =
+    declaredSeconds > 0
+      ? declaredSeconds
+      : zip.durationSec && zip.durationSec > 0
+        ? Math.ceil(zip.durationSec)
+        : 30;
+  const seconds = Math.min(90, Math.max(1, rawSeconds));
+  const upload = await cloudRenderUploadUrl(zip.sizeBytes);
+  await cloudRenderUploadFile(upload.uploadUrl, zip.zipPath);
+  const quote = await cloudRenderQuote(upload.uploadId, seconds);
+  callbacks?.onQuote?.(quote);
+  let job = (await cloudRenderStart(upload.uploadId, seconds, undefined, `cloud-${Date.now()}`)).render;
+  callbacks?.onJob?.(job);
+
+  const pollMs = callbacks?.pollMs ?? 2000;
+  while (job.status === 'queued' || job.status === 'running') {
+    await new Promise((r) => setTimeout(r, pollMs));
+    job = await cloudRenderGet(job.id);
+    callbacks?.onJob?.(job);
+  }
+  if (job.status !== 'done') {
+    throw new Error(job.error ?? `Cloud render ${job.status}`);
+  }
+  const localPath = job.videoUrl ? await cloudRenderDownload(projectId, job.videoUrl, job.id) : null;
+  return { job, localPath };
+}

@@ -29,6 +29,7 @@ import { sendTestNotification } from '@/lib/scheduler';
 import { useApp } from '@/state/app';
 import { cn } from '@/lib/utils';
 import { useInstall } from '@/state/install';
+import { useBilling, canCloudRender } from '@/state/billing';
 import { useUpdater } from '@/state/updater';
 
 const SECTIONS = ['general', 'agents', 'video', 'render', 'tools', 'usage', 'account', 'archive'] as const;
@@ -162,6 +163,8 @@ export function Settings() {
       .catch(() => setApiOverride(null));
   }, []);
   const settings = useApp((s) => s.settings);
+  const billing = useBilling((s) => s.status);
+  const cloudAvailable = canCloudRender(billing?.plan);
   const askedTab = useApp((s) => (s.route.name === 'settings' ? s.route.tab : undefined));
   const [tab, setTab] = useState<SettingsTab>(() => startTab(askedTab));
   useEffect(() => {
@@ -538,12 +541,12 @@ export function Settings() {
               <Row label={t('settings.whereToRender')} hint={t('settings.whereToRenderHint')}>
                 <Segmented
                   label={t('settings.whereToRender')}
-                  value="local"
+                  value={cloudAvailable ? (settings.renderTarget ?? 'local') : 'local'}
                   options={[
                     { value: 'local', label: t('settings.thisComputer') },
-                    { value: 'cloud', label: t('settings.cloud'), disabled: true },
+                    { value: 'cloud', label: t('settings.cloud'), disabled: !cloudAvailable },
                   ]}
-                  onChange={() => {}}
+                  onChange={(renderTarget) => void save({ renderTarget })}
                 />
               </Row>
               <Row label={t('settings.encoding')} hint={t('settings.encodingHint')}>

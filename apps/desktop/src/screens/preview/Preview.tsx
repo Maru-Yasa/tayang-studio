@@ -8,6 +8,10 @@ import { Button } from '@/components/Button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Oyen } from '@/components/Oyen';
 import { cn } from '@/lib/utils';
+import { cloudRenderCancel, runCloudRenderToLocal, type RenderQuote, type RenderJob } from '@/lib/cloud';
+import { useApp } from '@/state/app';
+import { useBilling, canCloudRender } from '@/state/billing';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
   assetUrl,
   latestRenderInfo,
@@ -21,6 +25,8 @@ import {
   previewStatus,
   previewStill,
   previewStop,
+  projectFiles,
+  readProjectFile,
   type PreviewStatus,
   type TimelineLayers,
 } from '@/lib/ipc';
@@ -139,6 +145,7 @@ export function Preview({
   reloadKey = 0,
   onRender,
   rendering: renderingProp = false,
+  canRender = true,
 }: {
   projectId: string;
   chatId: string;
@@ -148,6 +155,7 @@ export function Preview({
   /** Renders through the screen (which also records the project's status). */
   onRender?(): void;
   rendering?: boolean;
+  canRender?: boolean;
 }) {
   const { t } = useTranslation();
   const [videoPath, setVideoPath] = useState<string | null>(null);
@@ -159,6 +167,12 @@ export function Preview({
   const [rendering, setRendering] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [cloudRenderOpen, setCloudRenderOpen] = useState(false);
+  const [cloudRenderJob, setCloudRenderJob] = useState<RenderJob | null>(null);
+  const [cloudRenderLoading, setCloudRenderLoading] = useState(false);
+  const [cloudRenderError, setCloudRenderError] = useState<string | null>(null);
+  const [cloudRenderDialogData, setCloudRenderDialogData] = useState<RenderQuote | null>(null);
+  const [cloudRenderDeclaredSeconds, setCloudRenderDeclaredSeconds] = useState(0);
   const videoRef = useRef<HTMLVideoElement>(null);
 
   // Live preview: the project played from its code, no render. `prefer` is the user's pick between the
@@ -229,7 +243,27 @@ export function Preview({
     setInfo(probe);
     setFrame(0);
     setPlaying(false);
-    setThumbs(path && probe ? (await mediaThumbnails(projectId, THUMBS)).map(assetUrl) : []);
+    const renderThumbs = path && probe ? (await mediaThumbnails(projectId, THUMBS)).map(assetUrl) : [];
+    if (renderThumbs.length > 0) {
+      setThumbs(renderThumbs);
+      return;
+    }
+    try {
+      const files = (await projectFiles?.(projectId, 'stills')) ?? [];
+      const stills = files
+        .filter((f) => !f.dir && /\.(png|jpe?g|webp)$/i.test(f.name) && !/sheet/i.test(f.name))
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .slice(0, THUMBS);
+      const urls = await Promise.all(
+        stills.map(async (f) => {
+          const info = await readProjectFile?.(projectId, f.path).catch(() => null);
+          return info?.absPath ? assetUrl(info.absPath) : null;
+        }),
+      );
+      setThumbs(urls.filter((u): u is string => !!u));
+    } catch {
+      setThumbs([]);
+    }
   }, [projectId, checkLive, loadLayers]);
 
   useEffect(() => {
@@ -318,8 +352,36 @@ export function Preview({
     };
   }, [liveUrl]);
 
+  const billing = useBilling((s) => s.status);
+  const cloudAvailable = canCloudRender(billing?.plan);
+  const renderTarget = useApp((s) => s.settings?.renderTarget ?? 'local');
+
+  const startCloudRender = async () => {
+    setCloudRenderError(null);
+    setCloudRenderLoading(true);
+    setCloudRenderJob(null);
+    useRender.getState().start(projectId, { source: 'tayang' });
+    try {
+      await runCloudRenderToLocal(projectId, cloudRenderDeclaredSeconds, {
+        onQuote: (quote) => setCloudRenderDialogData(quote),
+        onJob: (job) => setCloudRenderJob(job),
+      });
+      setCloudRenderOpen(false);
+      void advanceProject(projectId, 'rendered');
+      void load();
+    } catch (e) {
+      const code = e instanceof Error ? e.message : String(e);
+      setCloudRenderOpen(false);
+      setCloudRenderError(code === 'cloud_unavailable' ? t('preview.cloudUnavailable') : code);
+    } finally {
+      setCloudRenderLoading(false);
+      useRender.getState().end(projectId);
+    }
+  };
+
   const render = async () => {
     if (onRender) return onRender();
+    if (renderTarget === 'cloud' && cloudAvailable) return startCloudRender();
     setRendering(true);
     setError(null);
     useRender.getState().start(projectId, { source: 'tayang' });
@@ -337,16 +399,41 @@ export function Preview({
   };
 
   const busy = rendering || renderingProp || !!run;
+  // Auto-dismiss transient preview/cloud errors after a few seconds or when a render starts.
+  useEffect(() => {
+    if (busy && (error || cloudRenderError)) {
+      setError(null);
+      setCloudRenderError(null);
+    }
+  }, [busy, error, cloudRenderError]);
+  useEffect(() => {
+    if (!error && !cloudRenderError) return;
+    const id = setTimeout(() => {
+      setError(null);
+      setCloudRenderError(null);
+    }, 8000);
+    return () => clearTimeout(id);
+  }, [error, cloudRenderError]);
+
   if (mode === 'none' || (!isLive && (!videoPath || !info))) {
+    const canRenderHere = canRender || canLive || hasRender;
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4 bg-[#101010] px-5 text-center">
         {run && <RenderBanner since={run.startedAt} />}
         <Oyen mood={busy ? 'sleepy' : 'default'} size={56} />
         <span className="text-[13px] text-text-2">{busy ? t('preview.rendering') : t('preview.nothing')}</span>
-        {!busy && <Button variant="secondary" onClick={() => void render()}>{t('preview.renderPreview')}</Button>}
-        {error && (
+        {!busy && canRenderHere && <Button variant="secondary" onClick={() => void render()}>{t('preview.renderPreview')}</Button>}
+        {!busy && canRenderHere && cloudAvailable && (
+          <Button variant="secondary" onClick={() => void startCloudRender()} disabled={cloudRenderLoading}>
+            {cloudRenderLoading ? t('preview.cloudRendering') : t('preview.cloudRender')}
+          </Button>
+        )}
+        {!busy && canRenderHere && !cloudAvailable && (
+          <span className="text-xs text-text-3">{t('preview.cloudRenderLocked')}</span>
+        )}
+        {(error || cloudRenderError) && (
           <p role="alert" className="text-xs text-[#FFB08F]">
-            {error}
+            {error ?? cloudRenderError}
           </p>
         )}
       </div>
@@ -414,6 +501,20 @@ export function Preview({
       {run && (
         <div className="shrink-0 px-4 pt-4">
           <RenderBanner since={run.startedAt} />
+        </div>
+      )}
+      {cloudRenderJob && (cloudRenderJob.status === 'queued' || cloudRenderJob.status === 'running') && (
+        <div className="shrink-0 px-4 pt-4">
+          <div role="status" className="flex w-full flex-col gap-1 rounded-md border border-border bg-card px-3 py-2 text-left">
+            <span className="inline-flex items-center gap-2 text-[13px] text-foreground">
+              <span aria-hidden="true" className="tayang-pulse inline-block size-1.5 shrink-0 rounded-full bg-primary" />
+              {t('preview.cloudRenderingFor')}
+              <span className="ml-auto font-mono text-xs text-text-3">{t('preview.cloudMachine', { machine: cloudRenderJob.machine })}</span>
+            </span>
+            <span className="text-xs text-text-3">
+              {t('preview.cloudRenderingHint')}
+            </span>
+          </div>
         </div>
       )}
       {canLive && (
@@ -583,7 +684,6 @@ export function Preview({
             {error ?? live.error}
           </p>
         )}
-
         <p data-testid="key-hints" className="m-0 hidden items-center gap-1 text-[11px] leading-4 text-text-3 @min-[296px]:flex">
           <Kbd>←</Kbd> <Kbd>→</Kbd> <span>{t('preview.keysFrame')}</span> <span aria-hidden="true">·</span>{' '}
           <span className="inline-flex items-center gap-0.5">
@@ -591,6 +691,27 @@ export function Preview({
           </span>{' '}
           <span>{t('preview.keysSecond')}</span>
         </p>
+        <Dialog open={cloudRenderDialogData !== null} onOpenChange={(o) => !o && setCloudRenderDialogData(null)}>
+          <DialogContent className="mt-2 p-4">
+            <DialogHeader className="flex items-start gap-2">
+              <DialogTitle className="font-medium">{cloudRenderDialogData ? t('preview.quoteTitle') : t('preview.quoteDialogTitle')}</DialogTitle>
+            </DialogHeader>
+            {cloudRenderDialogData && (
+              <div className="text-sm">
+                <p><strong>{t('preview.quoteMachine')}:</strong> {cloudRenderDialogData.machine}</p>
+                <p><strong>{t('preview.quoteMachineReason')}:</strong> {cloudRenderDialogData.machineReason}</p>
+                <p><strong>{t('preview.quoteCredits')}:</strong> {cloudRenderDialogData.credits} {t('preview.credits')}</p>
+                <p><strong>{t('preview.quoteLeft')}:</strong> {cloudRenderDialogData.creditsLeft}</p>
+                <p className="text-sm">{t('preview.quoteTip')}</p>
+              </div>
+            )}
+            <DialogFooter className="flex justify-end mt-2">
+              <Button variant="secondary" onClick={() => setCloudRenderDialogData(null)}>
+                {t('common.cancel')}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </div>
     </div>
   );

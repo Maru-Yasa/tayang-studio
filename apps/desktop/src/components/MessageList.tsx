@@ -326,10 +326,14 @@ export function MessageList({
   // Follow the conversation only while the reader is at the bottom (or just sent something), so jumping
   // to an earlier turn while the agent streams stays put.
   const stick = useRef(true);
+  const autoScrollUntil = useRef(0);
   const prev = useRef({ count: messages.length, last: messages[messages.length - 1]?.id });
   const log = useRef<HTMLDivElement>(null);
   /** The chat whose messages were last shown: opening or switching to another starts at its end. */
   const shownChat = useRef<string | null>(null);
+  const scrollToEnd = useCallback(() => {
+    end.current?.scrollIntoView?.({ block: 'end' });
+  }, []);
   useEffect(() => {
     const box = scrollRef?.current;
     if (!box) return;
@@ -338,16 +342,28 @@ export function MessageList({
     // scrolls down, and content growing or shrinking leaves the reader at the end, so a move up
     // with the end out of reach is the reader's own.
     let lastTop = box.scrollTop;
+    const onWheel = (e: WheelEvent) => {
+      if (e.deltaY < 0) {
+        autoScrollUntil.current = 0;
+        stick.current = false;
+      }
+    };
     const onScroll = () => {
       const top = box.scrollTop;
       const gap = box.scrollHeight - top - box.clientHeight;
+      if (Date.now() < autoScrollUntil.current && !(top < lastTop - 1 && gap > 2)) {
+        lastTop = top;
+        return;
+      }
       stick.current = gap <= 80 && !(top < lastTop - 1 && gap > 2);
       lastTop = top;
     };
     // The scroll-to-bottom pill asks to follow the conversation again.
     const onStick = () => {
+      autoScrollUntil.current = Date.now() + 800;
       stick.current = true;
     };
+    box.addEventListener('wheel', onWheel, { passive: true });
     box.addEventListener('scroll', onScroll, { passive: true });
     box.addEventListener(STICK_EVENT, onStick);
     // Images, cards and code blocks keep growing the list after the first scroll; stay at the end
@@ -356,15 +372,16 @@ export function MessageList({
       typeof ResizeObserver === 'undefined'
         ? null
         : new ResizeObserver(() => {
-            if (stick.current) end.current?.scrollIntoView?.({ block: 'end' });
+            if (stick.current) scrollToEnd();
           });
     if (log.current) ro?.observe(log.current);
     return () => {
+      box.removeEventListener('wheel', onWheel);
       box.removeEventListener('scroll', onScroll);
       box.removeEventListener(STICK_EVENT, onStick);
       ro?.disconnect();
     };
-  }, [scrollRef]);
+  }, [scrollRef, scrollToEnd]);
   useEffect(() => {
     const last = messages[messages.length - 1];
     const sent = last?.role === 'user' && (messages.length !== prev.current.count || last.id !== prev.current.last);
@@ -375,8 +392,8 @@ export function MessageList({
       shownChat.current = last.chatId;
       stick.current = true;
     }
-    if (stick.current) end.current?.scrollIntoView?.({ block: 'end' });
-  }, [messages, streaming]);
+    if (stick.current) scrollToEnd();
+  }, [messages, streaming, scrollToEnd]);
 
   const a2ui = useMemo(() => deriveA2ui(messages), // the version note is in the language of the moment
     // eslint-disable-next-line react-hooks/exhaustive-deps

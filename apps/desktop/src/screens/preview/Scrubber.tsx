@@ -209,24 +209,38 @@ export function Scrubber({ durationSec, fps, frame, thumbnails, onSeek, scenes, 
             aria-valuenow={frame}
             aria-valuetext={time}
             onKeyDown={onKeyDown}
-            className="relative flex h-12 shrink-0 gap-0.5 overflow-hidden rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="relative flex h-12 shrink-0 gap-0.5 overflow-hidden rounded-md bg-raised outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            {thumbnails.map((src, i) => {
-              const sec = ((i + 0.5) / thumbnails.length) * durationSec;
-              const built = sceneAt(sec)?.built !== false;
-              return (
+            {thumbnails.length > 0 ? (
+              thumbnails.map((src, i) => {
+                const sec = ((i + 0.5) / thumbnails.length) * durationSec;
+                const built = sceneAt(sec)?.built !== false;
+                return (
+                  <div
+                    key={src + i}
+                    className={cn('min-w-0 flex-1', zoom > 1 ? 'bg-left bg-repeat-x' : 'bg-cover bg-center')}
+                    // Zoomed in, a thumbnail repeats at its own shape instead of stretching: a film strip.
+                    style={
+                      built
+                        ? { backgroundImage: `url("${src}")`, ...(zoom > 1 && { backgroundSize: 'auto 100%' }) }
+                        : { backgroundImage: HATCH }
+                    }
+                  />
+                );
+              })
+            ) : scenes && scenes.length > 0 ? (
+              scenes.map((s, i) => (
                 <div
-                  key={src + i}
-                  className={cn('min-w-0 flex-1', zoom > 1 ? 'bg-left bg-repeat-x' : 'bg-cover bg-center')}
-                  // Zoomed in, a thumbnail repeats at its own shape instead of stretching: a film strip.
-                  style={
-                    built
-                      ? { backgroundImage: `url("${src}")`, ...(zoom > 1 && { backgroundSize: 'auto 100%' }) }
-                      : { backgroundImage: HATCH }
-                  }
-                />
-              );
-            })}
+                  key={`${s.name}-${i}`}
+                  className="flex min-w-0 flex-1 items-center justify-center border-r border-border/60 bg-raised px-1 text-[10px] text-text-3 last:border-r-0"
+                  style={{ flexGrow: Math.max(1, s.endSec - s.startSec), ...(s.built === false ? { backgroundImage: HATCH } : {}) }}
+                >
+                  <span className="truncate">{s.name}</span>
+                </div>
+              ))
+            ) : (
+              <div className="h-full w-full bg-raised" style={{ backgroundImage: HATCH }} />
+            )}
           </div>
           {voice.length > 0 && (
             <div

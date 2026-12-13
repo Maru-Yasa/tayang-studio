@@ -1010,7 +1010,238 @@ pub async fn social_post_status(state: State<'_, AppState>, auth: State<'_, Arc<
     after_cloud(&auth, &base, "post status", crate::cloud::get(auth.client(), &base, &token, &path).await)
 }
 
-// ---- AI images and voice for agents ----
+// ---- cloud render (RunPod) ----
+
+/// Whether cloud render is configured on the API. Returns `{ ready: bool }`.
+#[tauri::command]
+pub async fn cloud_render_ready(state: State<'_, AppState>, auth: State<'_, Arc<Auth>>) -> CmdResult<bool> {
+    let auth = auth.inner().clone();
+    let (base, token) = cloud_token(&state, &auth).await?;
+    let resp = auth.client().get(crate::styles_sync::endpoint(&base, "/v1/render/guide")).bearer_auth(&token).send().await.map_err(|_| cloud_err(crate::cloud::CloudError::Network))?;
+    Ok(resp.status().is_success())
+}
+
+/// Creates an upload URL for a project zip. Returns `{ uploadId, uploadUrl, expiresAt }`.
+#[tauri::command]
+pub async fn cloud_render_upload_url(state: State<'_, AppState>, auth: State<'_, Arc<Auth>>, size_bytes: i64) -> CmdResult<serde_json::Value> {
+    let auth = auth.inner().clone();
+    let (base, token) = cloud_token(&state, &auth).await?;
+    let body = serde_json::json!({ "sizeBytes": size_bytes });
+    after_cloud(&auth, &base, "upload url", crate::cloud::send(auth.client(), reqwest::Method::POST, &base, &token, "/v1/render/uploads", Some(&body)).await)
+}
+
+/// Quotes a render: machine, credits, creditsLeft. Free (no charge).
+#[tauri::command]
+pub async fn cloud_render_quote(state: State<'_, AppState>, auth: State<'_, Arc<Auth>>, upload_id: String, declared_seconds: f64) -> CmdResult<serde_json::Value> {
+    let auth = auth.inner().clone();
+    let (base, token) = cloud_token(&state, &auth).await?;
+    let body = serde_json::json!({ "uploadId": upload_id, "declaredSeconds": declared_seconds });
+    after_cloud(&auth, &base, "quote", crate::cloud::send(auth.client(), reqwest::Method::POST, &base, &token, "/v1/render/quote", Some(&body)).await)
+}
+
+/// Starts a cloud render. Returns `{ render, creditsCharged, usage }`.
+#[tauri::command]
+pub async fn cloud_render_start(state: State<'_, AppState>, auth: State<'_, Arc<Auth>>, upload_id: String, declared_seconds: f64, composition: Option<String>, client_request_id: Option<String>) -> CmdResult<serde_json::Value> {
+    let auth = auth.inner().clone();
+    let (base, token) = cloud_token(&state, &auth).await?;
+    let mut body = serde_json::json!({
+        "uploadId": upload_id,
+        "declaredSeconds": declared_seconds,
+    });
+    if let Some(c) = composition {
+        body["composition"] = serde_json::Value::String(c);
+    }
+    if let Some(r) = client_request_id {
+        body["clientRequestId"] = serde_json::Value::String(r);
+    }
+    after_cloud(&auth, &base, "start", crate::cloud::send(auth.client(), reqwest::Method::POST, &base, &token, "/v1/render", Some(&body)).await)
+}
+
+/// Gets a render's status. Returns `{ render }`.
+#[tauri::command]
+pub async fn cloud_render_get(state: State<'_, AppState>, auth: State<'_, Arc<Auth>>, render_id: String) -> CmdResult<serde_json::Value> {
+    let auth = auth.inner().clone();
+    let (base, token) = cloud_token(&state, &auth).await?;
+    let path = format!("/v1/render/{}", urlencode(&render_id));
+    after_cloud(&auth, &base, "get", crate::cloud::get(auth.client(), &base, &token, &path).await)
+}
+
+/// Lists this account's renders. Returns `{ renders, total }`.
+#[tauri::command]
+pub async fn cloud_render_list(state: State<'_, AppState>, auth: State<'_, Arc<Auth>>, limit: Option<i64>, offset: Option<i64>) -> CmdResult<serde_json::Value> {
+    let auth = auth.inner().clone();
+    let (base, token) = cloud_token(&state, &auth).await?;
+    let mut path = String::from("/v1/render");
+    let mut params = Vec::new();
+    if let Some(l) = limit { params.push(format!("limit={}", l)); }
+    if let Some(o) = offset { params.push(format!("offset={}", o)); }
+    if !params.is_empty() {
+        path.push('?');
+        path.push_str(&params.join("&"));
+    }
+    after_cloud(&auth, &base, "list", crate::cloud::get(auth.client(), &base, &token, &path).await)
+}
+
+/// Cancels a render. Returns `{ render }`.
+#[tauri::command]
+pub async fn cloud_render_cancel(state: State<'_, AppState>, auth: State<'_, Arc<Auth>>, render_id: String) -> CmdResult<serde_json::Value> {
+    let auth = auth.inner().clone();
+    let (base, token) = cloud_token(&state, &auth).await?;
+    let path = format!("/v1/render/{}/cancel", urlencode(&render_id));
+    after_cloud(&auth, &base, "cancel", crate::cloud::send(auth.client(), reqwest::Method::POST, &base, &token, &path, Some(&serde_json::json!({}))).await)
+}
+
+/// Zips a project folder (without node_modules and out) and returns the zip path + size.
+#[tauri::command]
+pub async fn cloud_render_zip(state: State<'_, AppState>, project_id: String) -> CmdResult<serde_json::Value> {
+    use zip::write::FileOptions;
+    use zip::ZipWriter;
+    use std::fs::File;
+    use std::io::{Read, Write};
+
+    let folder = project_folder(&state, &project_id)?;
+    let zip_path = state.db.get_settings(&state.home).working_folder.clone();
+    let zip_file = std::path::PathBuf::from(&zip_path).join(format!("{}.zip", project_id));
+
+    let file = File::create(&zip_file).map_err(err)?;
+    let mut zip = ZipWriter::new(file);
+    let options = FileOptions::<()>::default().compression_method(zip::CompressionMethod::Deflated);
+
+    // Walk the folder, skip node_modules, out, renders, stills, and .git
+    for entry in walkdir(&folder) {
+        let rel = entry.strip_prefix(&folder).unwrap_or(&entry);
+        if rel.components().any(|c| {
+            matches!(
+                c.as_os_str().to_str(),
+                Some("node_modules" | "out" | "renders" | "stills" | ".git")
+            )
+        }) {
+            continue;
+        }
+        let rel_str = rel.to_string_lossy();
+        if entry.is_dir() {
+            zip.add_directory(rel_str.to_string(), options).map_err(err)?;
+        } else if entry.is_file() {
+            let mut f = File::open(&entry).map_err(err)?;
+            let mut buf = Vec::new();
+            f.read_to_end(&mut buf).map_err(err)?;
+            zip.start_file(rel_str.to_string(), options).map_err(err)?;
+            zip.write_all(&buf).map_err(err)?;
+        }
+    }
+    if !folder.join("tayang.json").exists() && folder.join("index.html").exists() {
+        let manifest = serde_json::json!({
+            "engine": "hyperframes",
+            "render": ["npx", "-y", "hyperframes@0.9.10", "render", "--output", "{output}"],
+        });
+        zip.start_file("tayang.json", options).map_err(err)?;
+        zip.write_all(manifest.to_string().as_bytes()).map_err(err)?;
+    }
+    zip.finish().map_err(err)?;
+
+    let duration_sec = std::fs::read_to_string(folder.join("tayang.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.get("durationSec").and_then(|d| d.as_f64()))
+        .or_else(|| {
+            std::fs::read_to_string(folder.join("index.html"))
+                .ok()
+                .and_then(|html| extract_html_duration(&html))
+        });
+
+    let size = std::fs::metadata(&zip_file).map_err(err)?.len() as i64;
+    Ok(serde_json::json!({
+        "zipPath": zip_file.to_string_lossy(),
+        "sizeBytes": size,
+        "durationSec": duration_sec,
+    }))
+}
+
+fn extract_html_duration(html: &str) -> Option<f64> {
+    let needle = "data-duration=\"";
+    let mut best: Option<f64> = None;
+    let mut rest = html;
+    while let Some(idx) = rest.find(needle) {
+        let after = &rest[idx + needle.len()..];
+        if let Some(end) = after.find('"') {
+            if let Ok(val) = after[..end].trim().parse::<f64>() {
+                if val.is_finite() && val > 0.0 {
+                    best = Some(best.map_or(val, |b| b.max(val)));
+                }
+            }
+            rest = &after[end..];
+        } else {
+            break;
+        }
+    }
+    best
+}
+
+fn walkdir(root: &Path) -> Vec<PathBuf> {
+    let mut result = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                result.extend(walkdir(&path));
+            }
+            result.push(path);
+        }
+    }
+    result
+}
+
+/// Uploads a file to the signed R2 URL. Returns Ok.
+#[tauri::command]
+pub async fn cloud_render_upload_file(_state: State<'_, AppState>, auth: State<'_, Arc<Auth>>, upload_url: String, file_path: String) -> CmdResult<()> {
+    let auth = auth.inner().clone();
+    crate::cloud::upload(auth.client(), &upload_url, std::path::Path::new(&file_path), "application/zip").await.map_err(cloud_err)
+}
+
+/// Downloads a completed cloud render MP4 into the project's `renders/` folder so it stays locally.
+#[tauri::command]
+pub async fn cloud_render_download(
+    state: State<'_, AppState>,
+    auth: State<'_, Arc<Auth>>,
+    project_id: String,
+    video_url: String,
+    render_id: String,
+) -> CmdResult<String> {
+    let folder = project_folder(&state, &project_id)?;
+    let renders_dir = folder.join("renders");
+    std::fs::create_dir_all(&renders_dir).map_err(err)?;
+    let safe_id: String = render_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    let name = if safe_id.is_empty() { "output" } else { safe_id.as_str() };
+    let dest = renders_dir.join(format!("cloud-{name}.mp4"));
+    let auth = auth.inner().clone();
+    let resp = auth
+        .client()
+        .get(&video_url)
+        .timeout(std::time::Duration::from_secs(600))
+        .send()
+        .await
+        .map_err(|e| {
+            eprintln!("[cloud] download send: {e}");
+            cloud_err(crate::cloud::CloudError::Network)
+        })?;
+    if !resp.status().is_success() {
+        return Err(format!("Cloud render download failed ({})", resp.status()));
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| {
+            eprintln!("[cloud] download body: {e}");
+            cloud_err(crate::cloud::CloudError::Network)
+        })?;
+    std::fs::write(&dest, &bytes).map_err(err)?;
+    Ok(path_string(&dest))
+}
+
+// ---- AI images and voice for agents ----`,
 
 /// The folder a chat's agent works in (its project's, else its own under the working folder).
 fn agent_folder(state: &AppState, chat_id: &str) -> Option<PathBuf> {

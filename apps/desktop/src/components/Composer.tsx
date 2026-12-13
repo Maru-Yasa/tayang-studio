@@ -528,7 +528,7 @@ export function Composer({
           <div
             ref={box}
             data-no-drag
-            className={`flex flex-col gap-3 rounded-lg border bg-card p-3 transition-colors ${dragging ? 'border-primary' : 'border-hairline focus-within:border-[#3A3A3A]'}`}
+            className={`flex min-w-0 flex-col gap-3 rounded-lg border bg-card p-3 transition-colors ${dragging ? 'border-primary' : 'border-hairline focus-within:border-[#3A3A3A]'}`}
           >
             {attachError && (
               <p role="alert" className="m-0 text-xs text-orange-light">
@@ -602,7 +602,8 @@ export function Composer({
               className="min-h-12 resize-none rounded-none border-0 bg-transparent p-0 text-[14px] leading-[1.6] shadow-none focus-visible:border-transparent focus-visible:ring-0 dark:bg-transparent"
             />
             <TooltipProvider delayDuration={300}>
-            <div className="flex items-center gap-1">
+            <div className="flex min-w-0 items-center gap-1">
+              <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
               <Tip label={t('composer.attach')}>
                 <button
                   type="button"
@@ -659,13 +660,14 @@ export function Composer({
                   </button>
                 </Tip>
               )}
-              {sees && <span className="truncate text-xs text-text-3">{t('composer.sees', { title: sees })}</span>}
+              {sees && <span className="min-w-0 truncate text-xs text-text-3">{t('composer.sees', { title: sees })}</span>}
+              </div>
               {disabled && onStop ? (
                 <button
                   type="button"
                   aria-label={t('composer.stop')}
                   onClick={onStop}
-                  className="ml-auto inline-flex size-8 cursor-pointer items-center justify-center rounded-md border border-hairline bg-raised text-foreground transition-colors hover:bg-[#333333]"
+                  className="ml-auto inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md border border-hairline bg-raised text-foreground transition-colors hover:bg-[#333333]"
                 >
                   <Square size={12} strokeWidth={1.5} fill="currentColor" aria-hidden="true" />
                 </button>
@@ -675,7 +677,7 @@ export function Composer({
                   aria-label={t('composer.send')}
                   disabled={!canSend}
                   onClick={() => void send()}
-                  className="ml-auto inline-flex size-8 cursor-pointer items-center justify-center rounded-md border-none bg-primary text-primary-foreground transition-colors hover:bg-accent-hover disabled:cursor-default disabled:opacity-50"
+                  className="ml-auto inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md border-none bg-primary text-primary-foreground transition-colors hover:bg-accent-hover disabled:cursor-default disabled:opacity-50"
                 >
                   <ArrowUp size={16} strokeWidth={2} aria-hidden="true" />
                 </button>
