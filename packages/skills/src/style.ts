@@ -38,6 +38,79 @@ export const FACTS_RULE = '- Facts must be real and checkable. No made-up number
 export const VIDEO_CALL =
   `curl -s -X POST "$TAYANG_AI_URL/video" -H "Authorization: Bearer $TAYANG_AI_TOKEN" -d '{"title":"<the idea title>","kind":"<kind>","lengthSec":<seconds>,"styleId":"<style id or empty>","notes":"<or empty>"}'`;
 
+export const SERIES_CALL =
+  `curl -s -X POST "$TAYANG_AI_URL/series" -H "Authorization: Bearer $TAYANG_AI_TOKEN" -d '{"name":"<series name>","premise":"<1-2 sentence premise>","profiles":[{"kind":"character","name":"<name>","description":"<visual & personality description>"},{"kind":"setting","name":"<location>","description":"<visual description>"}],"styleId":"<style id or empty>"}'`;
+
+export function buildSeriesIdeasPrompt(
+  kinds: VideoKind[],
+  language: VideoLanguage,
+  styles: TopicStyleRef[] = DEFAULT_TOPIC_STYLES,
+): string {
+  const lang = language === 'id' ? 'Indonesian' : 'English';
+  const list = styles.length ? styles : DEFAULT_TOPIC_STYLES;
+  return [
+    `Help the user design a new video series step by step. Write everything in ${lang}. Allowed kinds: ${kinds.join(', ')}.`,
+    '',
+    'Rules for every concept:',
+    ...MOTION_RULES,
+    '- Available styles (pick the best fit or leave styleId empty):',
+    ...list.map((s) => `  - ${s.name} (styleId "${s.id}")${STYLE_FIT[s.id] ? `: best for ${STYLE_FIT[s.id]}` : ''}`),
+    '',
+    'Follow these 3 steps in order (NEVER skip Step 2):',
+    'Step 1 — Series topic ideas:',
+    `  - Write 3 distinct series concepts clearly in normal chat text in ${lang} (each with series name + 1-2 sentence premise) so the user can read them in the conversation.`,
+    '  - Then ask the user to pick one (or suggest their own) using your tool for asking the user (Claude Code: AskUserQuestion; opencode: question; Codex: request_user_input), or numbered if you have no such tool.',
+    'Step 2 — Characters, supporting cast, locations & style (AFTER the user picks a topic):',
+    `  - Do NOT call POST /series yet.`,
+    `  - Propose the series cast and world clearly in normal chat text in ${lang}: main character(s) (kind "character"), optional supporting character(s) (kind "supporting"), main setting/location(s) (kind "setting") with concise visual & personality descriptions, and the recommended visual style.`,
+    '  - Ask the user whether they agree or want to tweak any character, location, or style (using your question tool with an approve option and a tweak option).',
+    'Step 3 — Create the series (ONLY AFTER the user agrees on the series, characters, and locations):',
+    '  - Call:',
+    `    ${SERIES_CALL}`,
+    '  - Reply with one short confirmation line and end your turn: Tayang will automatically create the series and open a new chat to recommend Episode 1 titles.',
+    '  - Never write raw JSON for the user to copy.',
+  ].join('\n');
+}
+
+export function buildSeriesEpisodeIdeasPrompt(
+  series: { id?: string; name: string; premise: string; profiles: { kind: string; name: string; description: string }[] },
+  kinds: VideoKind[],
+  language: VideoLanguage,
+  styles: TopicStyleRef[] = DEFAULT_TOPIC_STYLES,
+  styleId?: string | null,
+): string {
+  const lang = language === 'id' ? 'Indonesian' : 'English';
+  const list = styles.length ? styles : DEFAULT_TOPIC_STYLES;
+  const cast = series.profiles.length
+    ? series.profiles.map((p) => `  - [${p.kind}] ${p.name}${p.description ? `: ${p.description}` : ''}`).join('\n')
+    : '  - (none yet)';
+  const videoCall = series.id
+    ? `curl -s -X POST "$TAYANG_AI_URL/video" -H "Authorization: Bearer $TAYANG_AI_TOKEN" -d '{"title":"<the idea title>","kind":"<kind>","lengthSec":<seconds>,"styleId":"<style id or empty>","notes":"<episode 1 direction>","seriesId":"${series.id}"}'`
+    : VIDEO_CALL;
+  return [
+    `The user just created a new series and wants 3 Episode 1 title ideas. Write everything in ${lang}. Allowed kinds: ${kinds.join(', ')}.`,
+    '',
+    `Series: ${series.name}`,
+    ...(series.premise ? [`Premise: ${series.premise}`] : []),
+    'Characters & settings:',
+    cast,
+    ...(styleId ? [`Preferred styleId: "${styleId}"`] : []),
+    '',
+    'Rules:',
+    ...MOTION_RULES,
+    '- Available styles:',
+    ...list.map((s) => `  - ${s.name} (styleId "${s.id}")${STYLE_FIT[s.id] ? `: best for ${STYLE_FIT[s.id]}` : ''}`),
+    '',
+    'How to reply:',
+    `1. Write 3 compelling Episode 1 title ideas clearly in normal chat text in ${lang} (title + 1-line hook/direction featuring the series characters and setting).`,
+    '2. Ask the user to pick one using your tool for asking the user (Claude Code: AskUserQuestion; opencode: question; Codex: request_user_input), or numbered if you have no such tool.',
+    '3. When the user picks one (or writes their own), start Episode 1 by calling:',
+    `   ${videoCall}`,
+    '   Put the 1-2 sentence Episode 1 story direction in `notes` and use the series `styleId` if set. Then end your turn.',
+    '4. Never write raw JSON for the user to copy.',
+  ].join('\n');
+}
+
 export function buildTopicIdeasPrompt(
   kinds: VideoKind[],
   language: VideoLanguage,
@@ -77,7 +150,7 @@ const NOTES_MAX = 600;
  */
 export function topicIdeaFromAction(
   context: Record<string, unknown>,
-): { title: string; kind: VideoKind; lengthSec: number; styleId?: string; notes?: string } | null {
+): { title: string; kind: VideoKind; lengthSec: number; styleId?: string; notes?: string; seriesId?: string } | null {
   const title = typeof context.title === 'string' ? context.title.trim() : '';
   if (!title) return null;
   const kind = VIDEO_KINDS.includes(context.kind as VideoKind) ? (context.kind as VideoKind) : 'explainer';
@@ -85,7 +158,41 @@ export function topicIdeaFromAction(
   const lengthSec = Number.isFinite(len) && len > 0 ? clampTopicLength(len) : 30;
   const styleId = typeof context.styleId === 'string' && context.styleId ? context.styleId : undefined;
   const notes = typeof context.notes === 'string' ? context.notes.trim().slice(0, NOTES_MAX) : '';
-  return { title, kind, lengthSec, ...(styleId ? { styleId } : {}), ...(notes ? { notes } : {}) };
+  const seriesId = typeof context.seriesId === 'string' && context.seriesId.trim() ? context.seriesId.trim() : undefined;
+  return { title, kind, lengthSec, ...(styleId ? { styleId } : {}), ...(notes ? { notes } : {}), ...(seriesId ? { seriesId } : {}) };
+}
+
+export function seriesFromAction(context: Record<string, unknown>): {
+  name: string;
+  premise: string;
+  profiles: { kind: 'character' | 'supporting' | 'setting'; name: string; description: string }[];
+  episodeTitle: string;
+  episodeDirection: string;
+  kind: VideoKind;
+  lengthSec: number;
+  styleId?: string;
+} | null {
+  const name = typeof context.name === 'string' ? context.name.trim() : '';
+  if (!name) return null;
+  const premise = typeof context.premise === 'string' ? context.premise.trim() : '';
+  const rawProfiles = Array.isArray(context.profiles) ? context.profiles : [];
+  const profiles = rawProfiles.flatMap((p) => {
+    if (!p || typeof p !== 'object') return [];
+    const rec = p as Record<string, unknown>;
+    const pName = typeof rec.name === 'string' ? rec.name.trim() : '';
+    if (!pName) return [];
+    const kind: 'character' | 'supporting' | 'setting' =
+      rec.kind === 'supporting' || rec.kind === 'setting' ? rec.kind : 'character';
+    const description = typeof rec.description === 'string' ? rec.description.trim() : '';
+    return [{ kind, name: pName, description }];
+  });
+  const episodeTitle = typeof context.episodeTitle === 'string' ? context.episodeTitle.trim() : '';
+  const episodeDirection = typeof context.episodeDirection === 'string' ? context.episodeDirection.trim() : '';
+  const kind = VIDEO_KINDS.includes(context.kind as VideoKind) ? (context.kind as VideoKind) : 'explainer';
+  const len = Number(context.lengthSec);
+  const lengthSec = Number.isFinite(len) && len > 0 ? clampTopicLength(len) : 45;
+  const styleId = typeof context.styleId === 'string' && context.styleId ? context.styleId : undefined;
+  return { name, premise, profiles, episodeTitle, episodeDirection, kind, lengthSec, ...(styleId ? { styleId } : {}) };
 }
 
 /** Agents that still answer with a ```json block: pull the ideas out and drop the block from the text. */

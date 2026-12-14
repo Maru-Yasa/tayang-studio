@@ -51,10 +51,13 @@ pub struct SeriesInput {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Series {
     id: String,
     #[serde(flatten)]
     definition: SeriesInput,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    archived_at: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -163,15 +166,16 @@ impl SeriesSelection {
 }
 
 fn get_series(conn: &Connection, id: &str) -> DbResult<Series> {
-    let definition: Option<String> = conn
-        .query_row("SELECT definition FROM series WHERE id = ?1", [id], |row| {
-            row.get(0)
+    let row: Option<(String, Option<String>)> = conn
+        .query_row("SELECT definition, archived_at FROM series WHERE id = ?1", [id], |row| {
+            Ok((row.get(0)?, row.get(1)?))
         })
         .optional()?;
-    let definition = definition.ok_or_else(|| DbError("That series no longer exists.".into()))?;
+    let (definition, archived_at) = row.ok_or_else(|| DbError("That series no longer exists.".into()))?;
     Ok(Series {
         id: id.into(),
         definition: serde_json::from_str(&definition)?,
+        archived_at,
     })
 }
 
@@ -182,18 +186,31 @@ fn get_assets(conn: &Connection, id: &str) -> DbResult<Vec<SeriesAsset>> {
 impl Db {
     fn list_series(&self) -> DbResult<Vec<Series>> {
         let conn = self.conn();
-        let mut stmt = conn.prepare("SELECT id, definition FROM series ORDER BY rowid DESC")?;
+        let mut stmt = conn.prepare("SELECT id, definition, archived_at FROM series ORDER BY rowid DESC")?;
         let rows = stmt.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?))
         })?;
         rows.map(|row| {
-            let (id, definition) = row?;
+            let (id, definition, archived_at) = row?;
             Ok(Series {
                 id,
                 definition: serde_json::from_str(&definition)?,
+                archived_at,
             })
         })
         .collect()
+    }
+
+    fn set_series_archived(&self, id: &str, archived: bool) -> DbResult<()> {
+        let stamp: Option<String> = archived.then(crate::db::now);
+        if self.conn().execute(
+            "UPDATE series SET archived_at = ?1 WHERE id = ?2",
+            params![stamp, id],
+        )? == 0
+        {
+            return Err(DbError("That series no longer exists.".into()));
+        }
+        Ok(())
     }
 
     fn save_series(&self, id: Option<String>, mut input: SeriesInput) -> DbResult<Series> {
@@ -222,10 +239,7 @@ impl Db {
             )?;
             id
         };
-        Ok(Series {
-            id,
-            definition: input,
-        })
+        get_series(&conn, &id)
     }
 
     fn series_detail(&self, root: &Path, id: &str) -> DbResult<SeriesDetail> {
@@ -497,6 +511,11 @@ fn copy_image(path: &Path, folder: &Path) -> io::Result<SeriesAsset> {
 #[tauri::command]
 pub fn list_series(state: State<'_, AppState>) -> CmdResult<Vec<Series>> {
     state.db.list_series().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_series_archived(state: State<'_, AppState>, id: String, archived: bool) -> CmdResult<()> {
+    state.db.set_series_archived(&id, archived).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

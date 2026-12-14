@@ -76,7 +76,7 @@ CREATE TABLE IF NOT EXISTS autopilot_slots (
   id TEXT PRIMARY KEY, autopilot_id TEXT NOT NULL, due_at TEXT NOT NULL, status TEXT NOT NULL,
   project_id TEXT, error TEXT, UNIQUE(autopilot_id, due_at)
 );
-CREATE TABLE IF NOT EXISTS series (id TEXT PRIMARY KEY, definition TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS series (id TEXT PRIMARY KEY, definition TEXT NOT NULL, archived_at TEXT);
 CREATE TABLE IF NOT EXISTS series_assets (
   id TEXT PRIMARY KEY, series_id TEXT NOT NULL, name TEXT NOT NULL, file_name TEXT NOT NULL
 );
@@ -829,9 +829,9 @@ impl Db {
         Ok(())
     }
 
-    /// Adds `archived_at` to chats and jobs in databases created before the archive.
+    /// Adds `archived_at` to chats, jobs, and series in databases created before the archive.
     fn migrate_archive(conn: &Connection) -> Result<()> {
-        for table in ["chats", "jobs"] {
+        for table in ["chats", "jobs", "series"] {
             let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
             let have = stmt
                 .query_map([], |r| r.get::<_, String>(1))?

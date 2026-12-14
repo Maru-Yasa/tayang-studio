@@ -1,14 +1,14 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronLeft, ChevronRight, Clapperboard, Plus } from 'lucide-react';
+import { Archive, ArchiveRestore, ChevronLeft, ChevronRight, Clapperboard, Plus } from 'lucide-react';
 import type { Series as SeriesRecord, SeriesDetail, SeriesEpisode, SeriesSelection, VideoKind } from '@tayang/shared';
 import { Button } from '@/components/Button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { useStyles } from '@/components/TemplateChip';
-import { approveEpisodeRecap, getSeriesDetail, listProjects, listSeries, saveSeries } from '@/lib/ipc';
-import { askForRecap, episodeChat, recapFromMessages } from '@/lib/series';
+import { approveEpisodeRecap, getSeriesDetail, listProjects, listSeries, saveSeries, setSeriesArchived } from '@/lib/ipc';
+import { askForRecap, episodeChat, loadRecapDraft, syncEpisodeRecaps } from '@/lib/series';
 import { startTopic } from '@/lib/topics';
 import { useApp } from '@/state/app';
 import { useChat } from '@/state/chat';
@@ -74,7 +74,15 @@ function SeriesList() {
   const [series, setSeries] = useState<SeriesRecord[] | null>(null);
   const [creating, setCreating] = useState(false);
   const load = useAction();
-  useEffect(() => { void load.run(async () => setSeries(await listSeries())); }, []);
+  const refresh = () => load.run(async () => setSeries(await listSeries()));
+  useEffect(() => { void refresh(); }, []);
+  const archive = (row: SeriesRecord) => {
+    void load.run(async () => {
+      await setSeriesArchived(row.id, true);
+      setSeries(await listSeries());
+    });
+  };
+  const active = series?.filter((row) => !row.archivedAt) ?? [];
 
   return (
     <>
@@ -83,19 +91,19 @@ function SeriesList() {
         <Button onClick={() => setCreating(true)}><Plus size={16} aria-hidden="true" />{t('series.newSeries')}</Button>
       </header>
       <ErrorMessage message={load.error} />
-      {load.error && <Button variant="secondary" className="w-fit" onClick={() => void load.run(async () => setSeries(await listSeries()))}>{t('common.tryAgain')}</Button>}
-      {load.busy && <p role="status" className="text-sm text-text-2">{t('series.loading')}</p>}
-      {series?.length === 0 && (
+      {load.error && <Button variant="secondary" className="w-fit" onClick={() => void refresh()}>{t('common.tryAgain')}</Button>}
+      {load.busy && !series && <p role="status" className="text-sm text-text-2">{t('series.loading')}</p>}
+      {series && active.length === 0 && (
         <div className="grid justify-items-center gap-3 rounded-xl border border-dashed border-border px-6 py-14 text-center">
           <Clapperboard className="text-primary" size={28} aria-hidden="true" />
           <p className="max-w-md text-sm text-text-2">{t('series.empty')}</p>
         </div>
       )}
-      {series && series.length > 0 && (
+      {active.length > 0 && (
         <ul className="grid list-none gap-3 p-0 sm:grid-cols-2">
-          {series.map((row) => (
-            <li key={row.id}>
-              <button className="flex w-full items-center gap-4 rounded-xl border border-border bg-card p-4 text-left hover:bg-raised"
+          {active.map((row) => (
+            <li key={row.id} className="group flex items-center rounded-xl border border-border bg-card hover:bg-raised">
+              <button className="flex min-w-0 flex-1 items-center gap-4 p-4 text-left"
                 onClick={() => navigate({ name: 'series', id: row.id })}>
                 <Clapperboard size={19} className="shrink-0 text-primary" aria-hidden="true" />
                 <span className="min-w-0 flex-1">
@@ -104,6 +112,11 @@ function SeriesList() {
                 </span>
                 <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-text-3" />
               </button>
+              <Button variant="ghost" size="sm" className="mr-2 shrink-0 text-text-3 opacity-0 transition-opacity hover:text-text group-hover:opacity-100 focus-visible:opacity-100"
+                title={t('series.archive')} aria-label={`${t('series.archive')} ${row.name}`}
+                onClick={() => archive(row)}>
+                <Archive size={15} aria-hidden="true" />
+              </Button>
             </li>
           ))}
         </ul>
@@ -119,7 +132,7 @@ function SeriesPage({ id }: { id: string }) {
   const [detail, setDetail] = useState<SeriesDetail | null>(null);
   const [dialog, setDialog] = useState<'edit' | 'episode' | SeriesEpisode | null>(null);
   const action = useAction();
-  const reload = async () => setDetail(await getSeriesDetail(id));
+  const reload = async () => setDetail(await syncEpisodeRecaps(await getSeriesDetail(id)));
   useEffect(() => { void action.run(reload); }, [id]);
 
   async function openEpisode({ projectId, title, lengthSec }: SeriesEpisode) {
@@ -150,6 +163,15 @@ function SeriesPage({ id }: { id: string }) {
               <h1 className="break-words text-[28px] font-semibold tracking-tight">{detail.series.name}</h1>
               {detail.series.premise && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-text-2">{detail.series.premise}</p>}
             </div>
+            <Button variant="ghost" disabled={action.busy} onClick={() => void action.run(async () => {
+              const next = !detail.series.archivedAt;
+              await setSeriesArchived(detail.series.id, next);
+              if (next) navigate({ name: 'series' });
+              else setDetail({ ...detail, series: { ...detail.series, archivedAt: null } });
+            })}>
+              {detail.series.archivedAt ? <ArchiveRestore size={15} aria-hidden="true" /> : <Archive size={15} aria-hidden="true" />}
+              {detail.series.archivedAt ? t('series.restore') : t('series.archive')}
+            </Button>
             <Button variant="secondary" disabled={action.busy} onClick={() => setDialog('edit')}>{t('series.edit')}</Button>
             <Button disabled={action.busy} onClick={() => setDialog('episode')}><Plus size={16} aria-hidden="true" />{t('series.makeEpisode')}</Button>
           </header>
@@ -347,17 +369,45 @@ function EpisodeForm({ detail, close }: { detail: SeriesDetail; close(): void })
 function RecapForm({ episode, close, saved }: { episode: SeriesEpisode; close(): void; saved(recap: string): void }) {
   const { t } = useTranslation();
   const [recap, setRecap] = useState(episode.approvedRecap ?? '');
+  const [drafting, setDrafting] = useState(false);
+  const [draftError, setDraftError] = useState('');
   const action = useAction();
   const projectId = episode.projectId;
-  async function loadDraft(id: string) {
-    const chat = await episodeChat(id);
-    await useChat.getState().load(chat.id);
-    const state = useChat.getState();
-    if (state.streaming[chat.id]) throw new Error(t('series.chatBusy'));
-    const proposal = recapFromMessages(state.messages[chat.id] ?? []);
-    if (!proposal) throw new Error(t('series.noRecapDraft'));
-    setRecap(proposal);
-  }
+  useEffect(() => {
+    if (episode.approvedRecap || !projectId) return;
+    let cancelled = false;
+    setDrafting(true);
+    setDraftError('');
+    void (async () => {
+      try {
+        const { draft, busy } = await loadRecapDraft(projectId);
+        if (cancelled) return;
+        if (draft) {
+          setRecap(draft);
+          return;
+        }
+        if (busy) {
+          setDraftError(t('series.chatBusy'));
+          return;
+        }
+        const generated = await askForRecap(projectId);
+        if (!cancelled) setRecap(generated);
+      } catch (e) {
+        if (!cancelled) setDraftError(e instanceof Error ? e.message : String(e));
+      } finally {
+        if (!cancelled) setDrafting(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [episode.approvedRecap, episode.number, episode.seriesId, projectId, t]);
+  const regenerate = () => {
+    if (!projectId) return;
+    setDraftError('');
+    void action.run(async () => {
+      const generated = await askForRecap(projectId);
+      setRecap(generated);
+    });
+  };
   const submit = (e: FormEvent) => {
     e.preventDefault();
     void action.run(async () => {
@@ -369,18 +419,18 @@ function RecapForm({ episode, close, saved }: { episode: SeriesEpisode; close():
     <FormDialog close={close} busy={action.busy} title={t('series.recap')}
       description={t('series.episodeLabel', { number: episode.number, title: episode.title })}>
       <form onSubmit={submit}>
-        <fieldset disabled={action.busy} className="grid gap-3">
+        <fieldset disabled={action.busy || drafting} className="grid gap-3">
           {projectId && (
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" variant="secondary" onClick={() => void action.run(() => askForRecap(episode.seriesId, projectId))}>{t('series.askRecap')}</Button>
-              <Button type="button" variant="secondary" onClick={() => void action.run(() => loadDraft(projectId))}>{t('series.loadRecapDraft')}</Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" variant="secondary" onClick={regenerate}>{t('series.askRecap')}</Button>
+              {drafting && <span className="text-xs text-muted-foreground">{t('series.draftingRecap')}</span>}
             </div>
           )}
           <label className="grid gap-1 text-sm">
             {t('series.recapText')}
             <Textarea className="min-h-32" value={recap} required onChange={(e) => setRecap(e.target.value)} />
           </label>
-          <ErrorMessage message={action.error} />
+          <ErrorMessage message={action.error || draftError} />
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={close}>{t('common.cancel')}</Button>
             <Button type="submit" disabled={!recap.trim()}>{t('series.approveRecap')}</Button>

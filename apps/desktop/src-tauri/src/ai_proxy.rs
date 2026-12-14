@@ -77,7 +77,7 @@ pub fn parse_action(path: &str, b: &Value) -> Option<Result<(&'static str, Value
                 return Err("title must be 120 characters or fewer".into());
             }
             let mut ctx = json!({ "title": title });
-            for k in ["kind", "styleId", "notes"] {
+            for k in ["kind", "styleId", "notes", "seriesId"] {
                 if let Some(v) = text(k) {
                     ctx[k] = json!(v.chars().take(600).collect::<String>());
                 }
@@ -108,6 +108,13 @@ pub fn parse_action(path: &str, b: &Value) -> Option<Result<(&'static str, Value
             "start_autopilot_chat",
             json!({ "notes": text("notes").map(|n| n.chars().take(600).collect::<String>()).unwrap_or_default() }),
         ))),
+        "/series" => Some((|| {
+            text("name").ok_or("name is required")?;
+            if !b.is_object() || b.to_string().len() > 16 * 1024 {
+                return Err("the series must be a JSON object under 16 KB".into());
+            }
+            Ok(("create_series", b.clone()))
+        })()),
         _ => None,
     }
 }

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link2, Lightbulb, Disc3 } from 'lucide-react';
+import { Clapperboard, Link2, Lightbulb, Disc3 } from 'lucide-react';
 import type { AgentId, MessagePart, Project, Style, VideoKind } from '@tayang/shared';
-import { buildTopicIdeasPrompt } from '@tayang/skills';
+import { buildSeriesIdeasPrompt, buildTopicIdeasPrompt } from '@tayang/skills';
 import oyen from '@/assets/brand/oyen-expr-default.svg';
 import { Composer, type MentionRef } from '@/components/Composer';
 import { stylesFor, TemplateChip, templateOf, useChipTemplate, useStyles } from '@/components/TemplateChip';
@@ -139,6 +139,25 @@ export function ChatNew() {
     }
   };
 
+  const askSeries = async () => {
+    if (!settings || starting.current) return;
+    starting.current = true;
+    setError(null);
+    try {
+      const id = await ensureChat(t('chat.seriesIdeas'));
+      const synced = await listStyles().catch(() => [] as Style[]);
+      void useChat.getState().send(id, [{ type: 'text', text: t('chat.suggestSeries') }], {
+        agentId: agent,
+        promptParts: [{ type: 'text', text: buildSeriesIdeasPrompt(KINDS, settings.language, synced.map((s) => ({ id: s.id, name: s.name }))) }],
+      });
+      openChat(id, templateFor());
+    } catch (e) {
+      setError(t('chat.couldntStartChat', { message: e instanceof Error ? e.message : String(e) }));
+    } finally {
+      starting.current = false;
+    }
+  };
+
   /** Attaching a file makes the chat: the typed text goes along, unsent. */
   const ensureForAttach = async () => {
     const id = await ensureChat(t('chat.newChat'));
@@ -165,8 +184,9 @@ export function ChatNew() {
                 <h1 className="m-0 text-[28px] font-semibold tracking-[-0.01em]">{t('chat.whatMaking')}</h1>
                 <p className="m-0 text-[15px] leading-[1.6] text-text-2">{t('chat.intro')}</p>
               </div>
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <OptionCard icon={Lightbulb} title={t('chat.fromTopic')} body={t('chat.fromTopicBody')} onClick={() => void askTopics()} />
+                <OptionCard icon={Clapperboard} title={t('chat.startSeries')} body={t('chat.startSeriesBody')} onClick={() => void askSeries()} />
                 <OptionCard icon={Disc3} title={t('chat.remix')} body={t('chat.remixBody')} onClick={() => setSignal((n) => n + 1)} />
                 <OptionCard icon={Link2} title={t('chat.copyStyle')} body={t('chat.copyStyleBody')} onClick={() => navigate({ name: 'style' })} />
               </div>

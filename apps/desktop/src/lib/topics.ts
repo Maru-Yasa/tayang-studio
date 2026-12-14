@@ -16,6 +16,8 @@ export interface TopicIdea {
   styleId?: string;
   /** What the user asked for that the title doesn't say (no voice-over, a fact to include). */
   notes?: string;
+  /** Series this video belongs to, when started from a series episode recommendation chat. */
+  seriesId?: string;
 }
 
 /** The three ideas of a reply: A2UI "Make this" buttons first, then the older ```json block. */

@@ -113,6 +113,7 @@ export const setPosted = (projectId: string, posted: boolean) =>
 export const approveProject = (projectId: string) => invoke<Project>('approve_project', { projectId });
 
 export const listSeries = () => invoke<Series[]>('list_series');
+export const setSeriesArchived = (id: string, archived: boolean) => invoke<void>('set_series_archived', { id, archived });
 export const saveSeries = (id: string | null, input: SeriesInput) =>
   invoke<Series>('save_series', { id, input });
 export const getSeriesDetail = (id: string) => invoke<SeriesDetail>('get_series_detail', { id });

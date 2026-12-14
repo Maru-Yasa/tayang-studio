@@ -27,6 +27,7 @@ export interface SeriesInput extends SeriesSelection {
 
 export interface Series extends SeriesInput {
   id: string;
+  archivedAt?: string | null;
 }
 
 export interface NewSeriesEpisode extends SeriesSelection {

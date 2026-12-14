@@ -148,6 +148,7 @@ pub fn run() {
             commands::create_project,
             commands::create_series_episode,
             series::list_series,
+            series::set_series_archived,
             series::save_series,
             series::get_series_detail,
             series::import_series_asset,
