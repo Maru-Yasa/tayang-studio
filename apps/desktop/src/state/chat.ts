@@ -45,8 +45,8 @@ export interface ChatJob {
 export interface SendOpts {
   /** What the agent receives instead of the visible message (extra context, topic prompts). */
   promptParts?: MessagePart[];
-  /** Track this chat's turns as a `build` job. */
-  job?: ChatJob;
+  /** Track this turn as a build job. Null leaves the existing build job alone. */
+  job?: ChatJob | null;
   /** The chat's own agent; defaults to the agent picked in Settings. */
   agentId?: AgentId;
   /** Leave the composer's attachments where they are (a message Tayang sends on the user's behalf). */
@@ -759,7 +759,8 @@ export const useChat = create<ChatState>((set, get) => {
       try {
         const agent = opts?.agentId ?? chatAgent.get(chatId) ?? useApp.getState().settings?.defaultAgent ?? 'claude';
         chatAgent.set(chatId, agent);
-        if (opts?.job) chatJobs.set(chatId, opts.background ? { ...opts.job, auto: true } : opts.job);
+        if (opts?.job === null) chatJobs.delete(chatId);
+        else if (opts?.job) chatJobs.set(chatId, opts.background ? { ...opts.job, auto: true } : opts.job);
         if (chatJobs.has(chatId)) holdBaseline(chatId, get().turnStartedAt[chatId] ?? Date.now());
         writeJob(chatId, 'working');
         let fresh = false;

@@ -14,6 +14,7 @@ pub mod media;
 pub mod preview;
 pub mod projects;
 pub mod scheduler;
+pub mod series;
 pub mod skills;
 pub mod skills_github;
 pub mod styles_sync;
@@ -59,6 +60,9 @@ pub fn run() {
             let working = settings.working_folder.clone();
             commands::allow_asset_folders(app.handle(), &db, &working);
             commands::allow_style_media(app.handle());
+            let series_assets = data.join(series::ASSET_FOLDER);
+            let _ = std::fs::create_dir_all(&series_assets);
+            let _ = app.asset_protocol_scope().allow_directory(series_assets, true);
             media::sweep_study_dirs(std::path::Path::new(&working));
             app.manage(usage::UsageCache::default());
             app.manage(commands::ClaudeSignIn::default());
@@ -142,6 +146,15 @@ pub fn run() {
             commands::pick_folder,
             commands::list_projects,
             commands::create_project,
+            commands::create_series_episode,
+            series::list_series,
+            series::save_series,
+            series::get_series_detail,
+            series::import_series_asset,
+            series::delete_series_asset,
+            series::list_series_episode_assets,
+            series::import_series_asset_file,
+            series::approve_episode_recap,
             commands::update_project,
             commands::set_project_status,
             commands::set_schedule,

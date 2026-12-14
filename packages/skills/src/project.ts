@@ -6,7 +6,10 @@ const LANGUAGE: Record<VideoLanguage, string> = { id: 'Indonesian', en: 'English
 /** Sent before a project chat's prompt when the frame check is turned off in Settings. */
 export const SKIP_FRAME_CHECK = 'Skip the frame check this time.';
 
-export const SERIES_EPISODE_RULE = `Read ${SERIES_CONTEXT_FILE} before planning or editing this episode. Follow its premise and episode direction. Profile kind "character" marks a main character, "supporting" marks a supporting character, and "setting" marks a location. Build the story around the selected main characters. Profiles link to assets by ID. Use the existing files directly when their corresponding elements appear. If previousEpisode is present, continue from its approved recap. If previousEpisode is null, write a self-contained story. Use the context file at authoring time and keep the composition runnable with the copied visual assets alone.`;
+export const THREE_TRANSPARENCY_RULE =
+  'Three.js 2D sprite/cutout rule (critical for cloud GPU `angle-egl`): on `<planeGeometry>` / `<meshBasicMaterial>` / `<meshStandardMaterial>` using `CanvasTexture` or transparent PNGs, NEVER combine `transparent` + `alphaTest` with default `depthWrite: true` (causes dark/striped rectangular boxes and depth-fighting on cloud render). For crisp 2D character/sprite cutouts, either omit `transparent` and use pure `alphaTest={0.5}` (cutout without blending), or set `transparent` together with `depthWrite={false}` (and `ctx.clearRect(0, 0, w, h)`). For floor shadows, decals, and light pools, always set `depthWrite={false}` and a slight Y offset / `polygonOffset`.';
+
+export const SERIES_EPISODE_RULE = `Read ${SERIES_CONTEXT_FILE} before planning or editing this episode. Follow its premise and episode direction. Profile kind "character" marks a main character, "supporting" marks a supporting character, and "setting" marks a location. Build the story around the selected main characters. Profiles link to assets by ID. Use the existing files directly when their corresponding elements appear. If previousEpisodeAssets is present, you may also inspect and copy reusable visual assets from previous episodes into this project folder when they fit. If previousStyleId is present and no new style was selected, keep the visual style consistent with previous episodes. If previousEpisode is present, continue from its approved recap. If previousEpisode is null, write a self-contained story. Use the context file at authoring time and keep the composition runnable with the copied visual assets alone.`;
 
 const NOTE_LABELS: [keyof Style['notes'], string][] = [
   ['camera', 'Camera'],
@@ -101,6 +104,7 @@ export function buildProjectBrief(
     `- ${LAYERS_RULE}`,
     `- ${POST_RULE}`,
     `- ${AI_ASSETS_RULE}`,
+    ...(style?.engine === 'remotion' ? [`- ${THREE_TRANSPARENCY_RULE}`] : []),
     ...renderInstruction,
     '',
     '## Style',

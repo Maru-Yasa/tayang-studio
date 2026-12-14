@@ -42,5 +42,5 @@ export function ChatRoute() {
   if (row && !row.projectId) {
     return <ChatThread key={route.chatId} chatId={route.chatId} draft={route.draft} styleId={route.styleId} />;
   }
-  return <ChatProject key={route.chatId} chatId={route.chatId} draft={route.draft} />;
+  return <ChatProject key={route.chatId} chatId={route.chatId} draft={route.draft} seriesId={route.seriesId} />;
 }

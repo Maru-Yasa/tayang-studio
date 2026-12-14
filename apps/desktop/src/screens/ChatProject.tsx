@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check, Copy, PanelRight, Send, SquareTerminal } from 'lucide-react';
+import { ChevronLeft, Check, Copy, PanelRight, Send, SquareTerminal } from 'lucide-react';
 import type { AgentId, Chat, MessagePart, Project } from '@tayang/shared';
+import { SERIES_EPISODE_RULE } from '@tayang/skills';
 import { TraceButton } from '@/components/TraceDialog';
 import { Button } from '@/components/Button';
 import { Composer } from '@/components/Composer';
@@ -42,7 +43,7 @@ const TREE_REFRESH_MS = 4000;
 const shellDisplay = (argv: string[]) =>
   argv.map((a) => (/[\s"']/.test(a) ? `"${a.replace(/(["\\])/g, '\\$1')}"` : a)).join(' ');
 
-export function ChatProject({ chatId, draft }: { chatId: string; draft?: string }) {
+export function ChatProject({ chatId, draft, seriesId }: { chatId: string; draft?: string; seriesId?: string }) {
   const { t } = useTranslation();
   const defaultAgent = useApp((s) => s.settings?.defaultAgent ?? 'claude');
   const [chat, setChat] = useState<Chat | null>(null);
@@ -170,6 +171,7 @@ export function ChatProject({ chatId, draft }: { chatId: string; draft?: string 
     const opts = sendOptions(parts);
     // A mentioned style is context for this message; the project keeps its own style and template.
     const ctx = styleContext(parts, await stylesFor(parts, styles));
+    if (seriesId) ctx.unshift({ type: 'text', text: SERIES_EPISODE_RULE });
     if (ctx.length) opts.promptParts = [...ctx, ...(opts.promptParts ?? parts)];
     void useChat.getState().send(chatId, parts, opts);
   };
@@ -239,6 +241,12 @@ export function ChatProject({ chatId, draft }: { chatId: string; draft?: string 
   return (
     <div className="flex h-full min-w-0 flex-col">
       <header data-tauri-drag-region className="flex h-16 shrink-0 items-center gap-6 border-b border-border px-6">
+        {seriesId && (
+          <Button variant="ghost" className="-mr-4 w-9 px-0" aria-label={t('series.backToSeries')}
+            onClick={() => useApp.getState().navigate({ name: 'series', id: seriesId })}>
+            <ChevronLeft aria-hidden="true" />
+          </Button>
+        )}
         <div className="flex min-w-0 flex-col">
           <span className="truncate text-[15px] font-medium">{project?.title ?? t('chat.title')}</span>
           {project && (

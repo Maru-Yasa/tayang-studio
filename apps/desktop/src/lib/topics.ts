@@ -1,7 +1,7 @@
-import type { Chat, MessagePart, NewProject, Project, Settings, Style, VideoKind } from '@tayang/shared';
-import { buildProjectBrief, SKIP_FRAME_CHECK, splitTopicJson, topicIdeaFromAction } from '@tayang/skills';
+import type { Chat, MessagePart, NewProject, NewSeriesEpisode, Project, Settings, Style, VideoKind } from '@tayang/shared';
+import { buildProjectBrief, SERIES_EPISODE_RULE, SKIP_FRAME_CHECK, splitTopicJson, topicIdeaFromAction } from '@tayang/skills';
 import { extractA2ui } from '@/a2ui/parse';
-import { copyStyleRefs, createChat, createProject, installStyleTemplate, listStyles, syncStyles, writeBrief } from '@/lib/ipc';
+import { copyStyleRefs, createChat, createProject, createSeriesEpisode, installStyleTemplate, listStyles, syncStyles, writeBrief } from '@/lib/ipc';
 import { advanceProject } from '@/lib/projectStatus';
 import { i18n } from '@/i18n';
 import { stored } from '@/lib/stored';
@@ -47,12 +47,13 @@ export interface TopicProjectOpts {
   settings: Settings;
   agent: Settings['defaultAgent'];
   styleId?: string | null;
+  episode?: NewSeriesEpisode;
   /** What setup is doing right now, for a busy line on the calling screen. */
   onStatus?: (text: string) => void;
 }
 
 /** What `createProject` takes for a new video, and the not-yet-saved project its brief is written from. */
-function projectDraft(title: string, kind: VideoKind, settings: Pick<Settings, 'format' | 'language'>, style: Style | null) {
+export function projectDraft(title: string, kind: VideoKind, settings: Pick<Settings, 'format' | 'language'>, style: Style | null) {
   const input: NewProject = {
     title,
     kind,
@@ -135,9 +136,13 @@ export async function createTopicProject(idea: TopicIdea, opts: TopicProjectOpts
     }
   }
   const { input, draft } = projectDraft(idea.title, idea.kind, settings, style);
-  const project = await createProject(input, buildProjectBrief(draft, style, settings));
+  const briefOptions = { seriesEpisode: !!opts.episode };
+  const brief = buildProjectBrief(draft, style, settings, briefOptions);
+  const [project, episodeChat] = opts.episode
+    ? await createSeriesEpisode(input, brief, opts.episode, agent)
+    : [await createProject(input, brief), null] as const;
   useApp.getState().bumpProjects();
-  const chat = await createChat(project.id, agent, idea.title);
+  const chat = episodeChat ?? await createChat(project.id, agent, idea.title);
   const say = (text: string) => appendSystem(chat.id, text);
   // The look's reference frames go into the project (style-refs/), where the brief points the agent.
   if (style?.references?.length) await copyStyleRefs(style.id, project.id).catch(() => 0);
@@ -157,7 +162,7 @@ export async function createTopicProject(idea: TopicIdea, opts: TopicProjectOpts
     }
     if (reason !== null) {
       // The brief promised a template: take that promise back.
-      await writeBrief(project.id, buildProjectBrief(draft, { ...style, template: null }, settings)).catch(() => {});
+      await writeBrief(project.id, buildProjectBrief(draft, { ...style, template: null }, settings, briefOptions)).catch(() => {});
       await say(stored('chat.templateFailed', { name: style.name, reason }));
     }
   }
@@ -169,7 +174,8 @@ export async function startTopic(idea: TopicIdea, opts: TopicProjectOpts): Promi
   const { settings, agent } = opts;
   const { project, chat } = await createTopicProject(idea, opts);
   track('video started', { kind: idea.kind, length_sec: idea.lengthSec, has_style: !!project.styleId, agent, has_notes: !!idea.notes });
-  useApp.getState().navigate({ name: 'chat', chatId: chat.id });
+  if (opts.episode) useChat.getState().rememberChat(chat);
+  useApp.getState().navigate({ name: 'chat', chatId: chat.id, ...(opts.episode ? { seriesId: opts.episode.seriesId } : {}) });
   // The project chat is new: what the user asked for on the card goes along, or it is lost.
   const ask: MessagePart[] = [
     {
@@ -180,10 +186,15 @@ export async function startTopic(idea: TopicIdea, opts: TopicProjectOpts): Promi
       ].join('\n\n'),
     },
   ];
+  const context: MessagePart[] = [
+    ...(settings.frameCheck === false ? [{ type: 'text' as const, text: SKIP_FRAME_CHECK }] : []),
+    ...(opts.episode ? [{ type: 'text' as const, text: SERIES_EPISODE_RULE }] : []),
+  ];
+  if (opts.episode) useChat.getState().listen();
   void useChat.getState().send(chat.id, ask, {
     agentId: agent,
     job: { projectId: project.id, title: project.title },
     // Same as every later message in the project chat when the check is off in Settings.
-    ...(settings.frameCheck === false ? { promptParts: [{ type: 'text', text: SKIP_FRAME_CHECK }, ...ask] } : {}),
+    ...(context.length ? { promptParts: [...context, ...ask] } : {}),
   });
 }

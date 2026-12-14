@@ -28,6 +28,7 @@ import { Settings } from '@/screens/Settings';
 import { Skills } from '@/screens/Skills';
 import { Style } from '@/screens/Style';
 import { Videos } from '@/screens/Videos';
+import { Series } from '@/screens/series/Series';
 import { Social } from '@/screens/Social';
 import { Connect } from '@/screens/onboarding/Connect';
 import { Requirements } from '@/screens/onboarding/Requirements';
@@ -43,6 +44,7 @@ const SIDEBAR_KEY: Partial<Record<Route['name'], SidebarKey>> = {
   'chat-new': 'chat',
   chat: 'chat',
   videos: 'videos',
+  series: 'series',
   social: 'social',
   style: 'style',
   autopilot: 'autopilot',
@@ -224,6 +226,8 @@ function Shell({ route }: { route: Route }) {
           <ChatRoute />
         ) : route.name === 'videos' ? (
           <Videos />
+        ) : route.name === 'series' ? (
+          <Series key={route.id ?? 'list'} id={route.id} />
         ) : route.name === 'social' ? (
           <Social />
         ) : route.name === 'style' ? (

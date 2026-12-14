@@ -59,15 +59,21 @@ pub fn create_project_folder(
     fs::create_dir_all(working)?;
     let base = slugify(title);
     let mut taken = existing_slugs.to_vec();
-    let mut slug = unique_slug(&base, &taken);
-    while working.join(&slug).exists() {
-        taken.push(slug);
-        slug = unique_slug(&base, &taken);
+    loop {
+        let slug = unique_slug(&base, &taken);
+        let dir = working.join(&slug);
+        match fs::create_dir(&dir) {
+            Ok(()) => {
+                if let Err(e) = fs::write(dir.join("AGENTS.md"), format!("# {title}\n")) {
+                    let _ = fs::remove_dir_all(&dir);
+                    return Err(e);
+                }
+                return Ok((slug, dir));
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => taken.push(slug),
+            Err(e) => return Err(e),
+        }
     }
-    let dir = working.join(&slug);
-    fs::create_dir(&dir)?;
-    fs::write(dir.join("AGENTS.md"), format!("# {title}\n"))?;
-    Ok((slug, dir))
 }
 
 /// True when `folder` can be a video's own project folder: an absolute path inside some folder,

@@ -15,8 +15,10 @@ export type Route =
       draft?: string;
       /** A chat without a project that New chat started from a template on the Style screen. */
       styleId?: string;
+      seriesId?: string;
     }
   | { name: 'videos' }
+  | { name: 'series'; id?: string }
   /** Social accounts and the videos posted to them. */
   | { name: 'social' }
   | { name: 'style'; /** Focus the link box when the screen opens. */ focusLink?: boolean }

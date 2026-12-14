@@ -21,10 +21,16 @@ import type {
   MessagePart,
   ModelChoice,
   NewProject,
+  NewSeriesEpisode,
   Project,
+  SeriesEpisode,
   ProjectStatus,
   RecentChat,
   Settings,
+  Series,
+  SeriesAsset,
+  SeriesDetail,
+  SeriesInput,
   SlotPatch,
   Style,
   SystemInfo,
@@ -105,6 +111,30 @@ export const scheduleVideos = (items: BatchItem[]) => invoke<Project[]>('schedul
 export const setPosted = (projectId: string, posted: boolean) =>
   invoke<Project>('set_posted', { projectId, posted });
 export const approveProject = (projectId: string) => invoke<Project>('approve_project', { projectId });
+
+export const listSeries = () => invoke<Series[]>('list_series');
+export const saveSeries = (id: string | null, input: SeriesInput) =>
+  invoke<Series>('save_series', { id, input });
+export const getSeriesDetail = (id: string) => invoke<SeriesDetail>('get_series_detail', { id });
+export interface EpisodeAssetCandidate {
+  episodeNumber: number;
+  episodeTitle: string;
+  name: string;
+  path: string;
+}
+
+export const importSeriesAsset = (id: string, episode: number | null) =>
+  invoke<SeriesAsset | null>('import_series_asset', { id, episode });
+export const deleteSeriesAsset = (id: string, assetId: string) =>
+  invoke<void>('delete_series_asset', { id, assetId });
+export const listSeriesEpisodeAssets = (id: string, episode: number | null) =>
+  invoke<EpisodeAssetCandidate[]>('list_series_episode_assets', { id, episode });
+export const importSeriesAssetFile = (id: string, episode: number, sourcePath: string) =>
+  invoke<SeriesAsset>('import_series_asset_file', { id, episode, sourcePath });
+export const createSeriesEpisode = (input: NewProject, brief: string, episode: NewSeriesEpisode, agent: AgentId) =>
+  invoke<[Project, Chat]>('create_series_episode', { input, brief, episode, agent });
+export const approveEpisodeRecap = (id: string, number: number, recap: string) =>
+  invoke<void>('approve_episode_recap', { id, number, recap });
 
 // ---- autopilots ----
 /** What the wizard offers; both come from the API, so they fail while offline. */

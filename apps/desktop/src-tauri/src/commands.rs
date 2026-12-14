@@ -170,17 +170,52 @@ pub fn create_project(
 
 /// A new draft project: its own folder in `working` with the brief, and its row.
 pub fn new_project(db: &Db, working: &Path, input: NewProject, brief: &str) -> CmdResult<Project> {
-    new_project_with(db, working, input, |dir| projects::write_project_brief(dir, brief))
+    new_project_with(db, working, input, |dir| projects::write_project_brief(dir, brief), |project| db.insert_project(project))
+        .map(|(project, ())| project)
+}
+
+#[tauri::command]
+pub async fn create_series_episode(
+    app: AppHandle,
+    input: NewProject,
+    brief: String,
+    episode: crate::series::NewSeriesEpisode,
+    agent: AgentId,
+) -> CmdResult<(Project, Chat)> {
+    if input.title.trim().is_empty() {
+        return Err("Enter a title for the episode.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let library = crate::series::library_path(&app)?;
+        new_episode_project(&state.db, &state.working(), &library, input, &brief, episode, agent)
+    }).await.map_err(err)?
+}
+
+pub(crate) fn new_episode_project(
+    db: &Db, working: &Path, library: &Path, input: NewProject,
+    brief: &str, episode: crate::series::NewSeriesEpisode, agent: AgentId,
+) -> CmdResult<(Project, Chat)> {
+    let context = db.resolve_episode(episode).map_err(err)?;
+    new_project_with(
+        db, working, input,
+        |dir| {
+            projects::write_project_brief(dir, brief)?;
+            context.write(dir, library)
+        },
+        |project| db.insert_episode_project(project, &context, agent),
+    )
 }
 
 /// `new_project` with the brief write passed in, so a test can make it fail. Whatever fails after the
 /// folder exists removes it again: `create_project_folder` made it new.
-fn new_project_with(
+pub(crate) fn new_project_with<T>(
     db: &Db,
     working: &Path,
     input: NewProject,
     write_brief: impl FnOnce(&Path) -> std::io::Result<()>,
-) -> CmdResult<Project> {
+    persist: impl FnOnce(&Project) -> crate::db::Result<T>,
+) -> CmdResult<(Project, T)> {
     let slugs: Vec<String> = db
         .list_projects()
         .map_err(err)?
@@ -214,11 +249,13 @@ fn new_project_with(
         created_at: now.clone(),
         updated_at: now,
     };
-    if let Err(e) = db.insert_project(&project) {
-        let _ = std::fs::remove_dir_all(&dir);
-        return Err(err(e));
+    match persist(&project) {
+        Ok(saved) => Ok((project, saved)),
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            Err(err(e))
+        }
     }
-    Ok(project)
 }
 
 #[tauri::command]
@@ -1094,22 +1131,51 @@ pub async fn cloud_render_cancel(state: State<'_, AppState>, auth: State<'_, Arc
 /// Zips a project folder (without node_modules and out) and returns the zip path + size.
 #[tauri::command]
 pub async fn cloud_render_zip(state: State<'_, AppState>, project_id: String) -> CmdResult<serde_json::Value> {
-    use zip::write::FileOptions;
-    use zip::ZipWriter;
-    use std::fs::File;
-    use std::io::{Read, Write};
-
     let folder = project_folder(&state, &project_id)?;
     let zip_path = state.db.get_settings(&state.home).working_folder.clone();
     let zip_file = std::path::PathBuf::from(&zip_path).join(format!("{}.zip", project_id));
+    write_render_zip(&folder, &zip_file)?;
 
-    let file = File::create(&zip_file).map_err(err)?;
+    let duration_sec = std::fs::read_to_string(folder.join("tayang.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.get("durationSec").and_then(|d| d.as_f64()))
+        .or_else(|| {
+            std::fs::read_to_string(folder.join("index.html"))
+                .ok()
+                .and_then(|html| extract_html_duration(&html))
+        })
+        .or_else(|| {
+            std::fs::read_to_string(folder.join(".tayang/layers.json"))
+                .ok()
+                .and_then(|raw| extract_layers_duration(&raw))
+        });
+
+    let size = std::fs::metadata(&zip_file).map_err(err)?.len() as i64;
+    Ok(serde_json::json!({
+        "zipPath": zip_file.to_string_lossy(),
+        "sizeBytes": size,
+        "durationSec": duration_sec,
+    }))
+}
+
+pub(crate) fn write_render_zip(folder: &Path, zip_file: &Path) -> CmdResult<()> {
+    use std::fs::File;
+    use std::io::{Read, Write};
+    use zip::write::FileOptions;
+    use zip::ZipWriter;
+
+    let file = File::create(zip_file).map_err(err)?;
     let mut zip = ZipWriter::new(file);
     let options = FileOptions::<()>::default().compression_method(zip::CompressionMethod::Deflated);
 
     // Walk the folder, skip node_modules, out, renders, stills, and .git
-    for entry in walkdir(&folder) {
-        let rel = entry.strip_prefix(&folder).unwrap_or(&entry);
+    for entry in walkdir(folder) {
+        let rel = entry.strip_prefix(folder).unwrap_or(&entry);
+        // The context guides authoring on this device. Only the assets are render inputs.
+        if rel == Path::new(crate::series::CONTEXT_FILE) {
+            continue;
+        }
         if rel.components().any(|c| {
             matches!(
                 c.as_os_str().to_str(),
@@ -1138,23 +1204,36 @@ pub async fn cloud_render_zip(state: State<'_, AppState>, project_id: String) ->
         zip.write_all(manifest.to_string().as_bytes()).map_err(err)?;
     }
     zip.finish().map_err(err)?;
+    Ok(())
+}
 
-    let duration_sec = std::fs::read_to_string(folder.join("tayang.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .and_then(|v| v.get("durationSec").and_then(|d| d.as_f64()))
-        .or_else(|| {
-            std::fs::read_to_string(folder.join("index.html"))
-                .ok()
-                .and_then(|html| extract_html_duration(&html))
-        });
-
-    let size = std::fs::metadata(&zip_file).map_err(err)?.len() as i64;
-    Ok(serde_json::json!({
-        "zipPath": zip_file.to_string_lossy(),
-        "sizeBytes": size,
-        "durationSec": duration_sec,
-    }))
+fn extract_layers_duration(raw: &str) -> Option<f64> {
+    let v: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let max_caption = v
+        .get("captions")
+        .and_then(|c| c.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item.get("end").and_then(|e| e.as_f64()))
+        .fold(0.0_f64, f64::max);
+    let max_voice = v
+        .get("voice")
+        .and_then(|c| c.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let start = item.get("start").and_then(|s| s.as_f64()).unwrap_or(0.0);
+            let dur = item.get("duration").or_else(|| item.get("durationSec")).and_then(|d| d.as_f64())?;
+            Some(start + dur)
+        })
+        .fold(0.0_f64, f64::max);
+    let best = max_caption.max(max_voice);
+    if best > 0.0 && best.is_finite() {
+        // Add a small tail buffer so outro silence never triggers duration_mismatch.
+        Some(best + 2.0)
+    } else {
+        None
+    }
 }
 
 fn extract_html_duration(html: &str) -> Option<f64> {
@@ -3018,7 +3097,7 @@ mod tests {
         let db = seeded();
         let tmp = tempfile::tempdir().unwrap();
         let input = NewProject { title: "Jalur Rempah".into(), kind: VideoKind::Explainer, format: VideoFormat::Portrait, language: VideoLanguage::Id, style_id: None };
-        let err = new_project_with(&db, tmp.path(), input, |_| Err(std::io::Error::other("disk full"))).unwrap_err();
+        let err = new_project_with(&db, tmp.path(), input, |_| Err(std::io::Error::other("disk full")), |p| db.insert_project(p)).unwrap_err();
         assert!(err.contains("brief"), "{err}");
         assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
         assert_eq!(db.list_projects().unwrap().len(), 1);
