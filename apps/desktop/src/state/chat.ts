@@ -796,7 +796,11 @@ export const useChat = create<ChatState>((set, get) => {
           // i18n-ignore: this goes to the agent, not the user
           const intro = recap.switched ? 'Earlier in this chat, with another agent:' : 'Earlier in this chat:';
           // i18n-ignore: this goes to the agent, not the user
-          lead.push({ type: 'text', text: `${intro}\n${recap.text}\n\nContinue from here.` });
+          const seriesHint = recap.switched
+            ? '\n\nIf tayang-series-context.json or series-refs/ exists in this folder, read them and inspect existing character code and reference stills before editing so recurring characters stay visually identical.'
+            : '';
+          // i18n-ignore: this goes to the agent, not the user
+          lead.push({ type: 'text', text: `${intro}\n${recap.text}${seriesHint}\n\nContinue from here.` });
         }
         const notes = agentNotes.get(chatId);
         if (notes?.length) lead.push({ type: 'text', text: notes.join('\n') });
