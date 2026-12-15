@@ -156,6 +156,7 @@ pub fn run() {
             series::list_series_episode_assets,
             series::import_series_asset_file,
             series::approve_episode_recap,
+            series::delete_series_episode,
             commands::update_project,
             commands::set_project_status,
             commands::set_schedule,

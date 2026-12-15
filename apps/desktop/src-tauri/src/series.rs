@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 pub const CONTEXT_FILE: &str = "tayang-series-context.json";
 pub const ASSET_FOLDER: &str = "series-assets";
+pub const REFS_FOLDER: &str = "series-refs";
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -100,13 +101,13 @@ pub struct SeriesDetail {
     episodes: Vec<SeriesEpisode>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 struct PreviousEpisode {
     number: u32,
     recap: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 struct ContextAsset {
     id: String,
     name: String,
@@ -115,11 +116,13 @@ struct ContextAsset {
     path: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct EpisodeContext {
     #[serde(skip)]
     series_id: String,
+    #[serde(skip)]
+    previous_episode_folder: Option<PathBuf>,
     series_name: String,
     premise: String,
     direction: String,
@@ -130,6 +133,10 @@ pub(crate) struct EpisodeContext {
     assets: Vec<ContextAsset>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     previous_episode_assets: Vec<EpisodeAssetCandidate>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    reference_images: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    reference_code: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     previous_style_id: Option<String>,
 }
@@ -301,6 +308,8 @@ impl Db {
             .collect();
         let mut previous_episode_assets = Vec::new();
         let mut previous_style_id: Option<String> = None;
+        let mut previous_episode_folder: Option<PathBuf> = None;
+        let mut latest_folder: Option<PathBuf> = None;
         let mut ep_stmt = conn.prepare(
             "SELECT e.number, e.title, p.folder, p.style_id
              FROM series_episodes e
@@ -318,13 +327,24 @@ impl Db {
         })?;
         for row in ep_rows {
             let (ep_num, ep_title, ep_folder, ep_style_id) = row?;
+            let folder_path = PathBuf::from(&ep_folder);
+            if folder_path.is_dir() {
+                latest_folder = Some(folder_path.clone());
+                if input.continues_from == Some(ep_num) {
+                    previous_episode_folder = Some(folder_path.clone());
+                }
+            }
             if let Some(sid) = ep_style_id.filter(|s| !s.trim().is_empty()) {
                 previous_style_id = Some(sid);
             }
-            collect_project_images(Path::new(&ep_folder), ep_num, &ep_title, &mut previous_episode_assets);
+            collect_project_images(&folder_path, ep_num, &ep_title, &mut previous_episode_assets);
+        }
+        if previous_episode_folder.is_none() {
+            previous_episode_folder = latest_folder;
         }
         Ok(EpisodeContext {
             series_id: series.id,
+            previous_episode_folder,
             series_name: series.definition.name,
             premise: series.definition.premise,
             direction: input.direction.trim().into(),
@@ -333,6 +353,8 @@ impl Db {
             selection: input.selection,
             assets,
             previous_episode_assets,
+            reference_images: Vec::new(),
+            reference_code: Vec::new(),
             previous_style_id,
         })
     }
@@ -377,6 +399,36 @@ impl Db {
         {
             return Err(DbError("That episode no longer exists.".into()));
         }
+        Ok(())
+    }
+
+    fn delete_series_episode(&self, id: &str, number: u32) -> DbResult<()> {
+        let conn = self.conn();
+        let tx = conn.unchecked_transaction()?;
+        if tx.execute(
+            "DELETE FROM series_episodes WHERE series_id = ?1 AND number = ?2",
+            params![id, number],
+        )? == 0
+        {
+            return Err(DbError("That episode no longer exists.".into()));
+        }
+        tx.execute(
+            "UPDATE series_episodes SET continues_from = NULL WHERE series_id = ?1 AND continues_from = ?2",
+            params![id, number],
+        )?;
+        tx.execute(
+            "UPDATE series_episodes SET continues_from = continues_from - 1 WHERE series_id = ?1 AND continues_from > ?2",
+            params![id, number],
+        )?;
+        tx.execute(
+            "UPDATE series_episodes SET number = -(number - 1) WHERE series_id = ?1 AND number > ?2",
+            params![id, number],
+        )?;
+        tx.execute(
+            "UPDATE series_episodes SET number = -number WHERE series_id = ?1 AND number < 0",
+            params![id],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -429,6 +481,130 @@ impl Db {
 
 }
 
+fn copy_series_references(prev_folder: &Path, project: &Path) -> (Vec<String>, Vec<String>) {
+    let mut images = Vec::new();
+    let mut code = Vec::new();
+    let refs_dir = project.join(REFS_FOLDER);
+
+    // 1. Copy contact sheet + up to 4 stills + up to 8 image assets from previous episode
+    let mut img_candidates: Vec<(PathBuf, String)> = Vec::new();
+    let stills_dir = prev_folder.join("stills");
+    for sheet in ["sheet.jpg", "contact-sheet.jpg", "sheet.png"] {
+        let p = stills_dir.join(sheet);
+        if p.is_file() {
+            img_candidates.push((p, format!("prev-{sheet}")));
+            break;
+        }
+    }
+    if let Ok(entries) = fs::read_dir(&stills_dir) {
+        let mut scenes: Vec<PathBuf> = entries
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                p.is_file()
+                    && p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with("scene-") && (n.ends_with(".png") || n.ends_with(".jpg")))
+            })
+            .collect();
+        scenes.sort();
+        for p in scenes.into_iter().take(4) {
+            if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                img_candidates.push((p.clone(), format!("prev-{name}")));
+            }
+        }
+    }
+    for sub in ["assets", "public/assets", "series-assets"] {
+        let dir = prev_folder.join(sub);
+        if let Ok(entries) = fs::read_dir(&dir) {
+            let mut files: Vec<PathBuf> = entries
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| {
+                    p.is_file()
+                        && p.extension()
+                            .and_then(|e| e.to_str())
+                            .map(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp" | "svg"))
+                            .unwrap_or(false)
+                })
+                .collect();
+            files.sort();
+            for p in files.into_iter().take(8) {
+                if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                    img_candidates.push((p.clone(), format!("asset-{name}")));
+                }
+            }
+        }
+    }
+    if !img_candidates.is_empty() && fs::create_dir_all(&refs_dir).is_ok() {
+        for (src, dst_name) in img_candidates {
+            let dst = refs_dir.join(&dst_name);
+            if fs::copy(&src, &dst).is_ok() {
+                images.push(format!("{REFS_FOLDER}/{dst_name}"));
+            }
+        }
+    }
+
+    // 2. Copy character/sprite/style source code files from previous episode into series-refs/code/
+    let mut code_candidates: Vec<(PathBuf, String)> = Vec::new();
+    let index_html = prev_folder.join("index.html");
+    if index_html.is_file() && index_html.metadata().is_ok_and(|m| m.len() <= 150_000) {
+        code_candidates.push((index_html, "index.html".into()));
+    }
+    fn walk_src(dir: &Path, depth: usize, out: &mut Vec<(PathBuf, String)>) {
+        if depth > 3 || out.len() >= 10 {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(dir) else { return };
+        let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
+        paths.sort();
+        for p in paths {
+            if out.len() >= 10 {
+                break;
+            }
+            if p.is_dir() {
+                walk_src(&p, depth + 1, out);
+            } else if p.is_file() && p.metadata().is_ok_and(|m| m.len() <= 120_000) {
+                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                let lower = name.to_ascii_lowercase();
+                let is_code = matches!(
+                    p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref(),
+                    Some("ts" | "tsx" | "js" | "jsx" | "css" | "svg")
+                );
+                let is_relevant = lower.contains("char")
+                    || lower.contains("sprite")
+                    || lower.contains("cast")
+                    || lower.contains("toon")
+                    || lower.contains("texture")
+                    || lower.contains("world")
+                    || lower.contains("palette")
+                    || lower.contains("style")
+                    || lower.contains("scene");
+                if is_code && is_relevant {
+                    out.push((p.clone(), name.to_string()));
+                }
+            }
+        }
+    }
+    let src_dir = prev_folder.join("src");
+    if src_dir.is_dir() {
+        walk_src(&src_dir, 0, &mut code_candidates);
+    }
+    let code_dir = refs_dir.join("code");
+    if !code_candidates.is_empty() && fs::create_dir_all(&code_dir).is_ok() {
+        let mut used_names = HashSet::new();
+        for (src, mut dst_name) in code_candidates {
+            if !used_names.insert(dst_name.clone()) {
+                dst_name = format!("{}-{dst_name}", used_names.len());
+            }
+            let dst = code_dir.join(&dst_name);
+            if fs::copy(&src, &dst).is_ok() {
+                code.push(format!("{REFS_FOLDER}/code/{dst_name}"));
+            }
+        }
+    }
+
+    (images, code)
+}
+
 impl EpisodeContext {
     pub(crate) fn write(&self, project: &Path, library: &Path) -> io::Result<()> {
         if !self.assets.is_empty() {
@@ -444,7 +620,13 @@ impl EpisodeContext {
             }
             fs::copy(source, project.join(&asset.path))?;
         }
-        fs::write(project.join(CONTEXT_FILE), serde_json::to_vec_pretty(self)?)
+        let mut to_write = self.clone();
+        if let Some(prev_folder) = &self.previous_episode_folder {
+            let (images, code) = copy_series_references(prev_folder, project);
+            to_write.reference_images = images;
+            to_write.reference_code = code;
+        }
+        fs::write(project.join(CONTEXT_FILE), serde_json::to_vec_pretty(&to_write)?)
     }
 }
 
@@ -609,6 +791,18 @@ pub fn approve_episode_recap(
     state
         .db
         .approve_episode_recap(&id, number, &recap)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn delete_series_episode(
+    state: State<'_, AppState>,
+    id: String,
+    number: u32,
+) -> CmdResult<()> {
+    state
+        .db
+        .delete_series_episode(&id, number)
         .map_err(|e| e.to_string())
 }
 

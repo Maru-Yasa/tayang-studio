@@ -1,13 +1,13 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Archive, ArchiveRestore, ChevronLeft, ChevronRight, Clapperboard, Plus } from 'lucide-react';
+import { Archive, ArchiveRestore, ChevronLeft, ChevronRight, Clapperboard, Plus, Trash2 } from 'lucide-react';
 import type { Series as SeriesRecord, SeriesDetail, SeriesEpisode, SeriesSelection, VideoKind } from '@tayang/shared';
 import { Button } from '@/components/Button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { useStyles } from '@/components/TemplateChip';
-import { approveEpisodeRecap, getSeriesDetail, listProjects, listSeries, saveSeries, setSeriesArchived } from '@/lib/ipc';
+import { approveEpisodeRecap, deleteSeriesEpisode, getSeriesDetail, listProjects, listSeries, saveSeries, setSeriesArchived } from '@/lib/ipc';
 import { askForRecap, episodeChat, loadRecapDraft, syncEpisodeRecaps } from '@/lib/series';
 import { startTopic } from '@/lib/topics';
 import { useApp } from '@/state/app';
@@ -131,6 +131,7 @@ function SeriesPage({ id }: { id: string }) {
   const navigate = useApp((s) => s.navigate);
   const [detail, setDetail] = useState<SeriesDetail | null>(null);
   const [dialog, setDialog] = useState<'edit' | 'episode' | SeriesEpisode | null>(null);
+  const [deletingEpisode, setDeletingEpisode] = useState<SeriesEpisode | null>(null);
   const action = useAction();
   const reload = async () => setDetail(await syncEpisodeRecaps(await getSeriesDetail(id)));
   useEffect(() => { void action.run(reload); }, [id]);
@@ -197,6 +198,12 @@ function SeriesPage({ id }: { id: string }) {
                         {t('series.openVideo')}
                       </Button>
                     )}
+                    <Button variant="ghost" size="sm" disabled={action.busy}
+                      className="text-text-3 hover:text-orange-light"
+                      title={t('series.deleteEpisode')} aria-label={`${t('series.deleteEpisode')} ${episode.number}`}
+                      onClick={() => setDeletingEpisode(episode)}>
+                      <Trash2 size={15} aria-hidden="true" />
+                    </Button>
                   </li>
                 ))}
               </ol>
@@ -216,6 +223,27 @@ function SeriesPage({ id }: { id: string }) {
           setDetail({ ...detail, episodes: detail.episodes.map((ep) => ep.number === dialog.number ? { ...ep, approvedRecap: recap } : ep) });
           close();
         }} />
+      )}
+      {deletingEpisode && detail && (
+        <FormDialog
+          close={() => setDeletingEpisode(null)}
+          busy={action.busy}
+          title={t('series.deleteEpisodeTitle', { number: deletingEpisode.number })}
+          description={t('series.deleteEpisodeBody', { title: deletingEpisode.title })}
+        >
+          <DialogFooter>
+            <Button type="button" variant="ghost" disabled={action.busy} onClick={() => setDeletingEpisode(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button type="button" disabled={action.busy} onClick={() => void action.run(async () => {
+              await deleteSeriesEpisode(detail.series.id, deletingEpisode.number);
+              setDeletingEpisode(null);
+              await reload();
+            })}>
+              {t('series.deleteEpisode')}
+            </Button>
+          </DialogFooter>
+        </FormDialog>
       )}
     </>
   );

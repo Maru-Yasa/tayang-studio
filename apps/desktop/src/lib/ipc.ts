@@ -136,6 +136,8 @@ export const createSeriesEpisode = (input: NewProject, brief: string, episode: N
   invoke<[Project, Chat]>('create_series_episode', { input, brief, episode, agent });
 export const approveEpisodeRecap = (id: string, number: number, recap: string) =>
   invoke<void>('approve_episode_recap', { id, number, recap });
+export const deleteSeriesEpisode = (id: string, number: number) =>
+  invoke<void>('delete_series_episode', { id, number });
 
 // ---- autopilots ----
 /** What the wizard offers; both come from the API, so they fail while offline. */
