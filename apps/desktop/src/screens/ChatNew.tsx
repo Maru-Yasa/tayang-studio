@@ -7,6 +7,7 @@ import oyen from '@/assets/brand/oyen-expr-default.svg';
 import { Composer, type MentionRef } from '@/components/Composer';
 import { stylesFor, TemplateChip, templateOf, useChipTemplate, useStyles } from '@/components/TemplateChip';
 import { createChat, listProjects, listStyles } from '@/lib/ipc';
+import { startSeriesEpisodeIdeaChat } from '@/lib/series';
 import { mentionContext, styleContext } from '@/lib/mentions';
 import { useApp } from '@/state/app';
 import { EMPTY_DRAFT, NEW_CHAT_DRAFT, useChat, type Draft } from '@/state/chat';
@@ -208,6 +209,13 @@ export function ChatNew() {
             agentId={agent}
             onAgentChange={setPicked}
             mentionSignal={signal}
+            onSeriesEpisode={settings ? ({ seriesId, continuesFrom }) => void startSeriesEpisodeIdeaChat({
+              seriesId,
+              continuesFrom,
+              agent,
+              language: settings.language,
+              styleId: templateFor(),
+            }).catch((e) => setError(t('chat.couldntStartChat', { message: e instanceof Error ? e.message : String(e) }))) : undefined}
             placeholder={t('chat.placeholderNew')}
           />
           {error && (

@@ -85,6 +85,9 @@ pub fn parse_action(path: &str, b: &Value) -> Option<Result<(&'static str, Value
             if let Some(n) = b.get("lengthSec").and_then(Value::as_f64) {
                 ctx["lengthSec"] = json!(n);
             }
+            if let Some(n) = b.get("continuesFrom").and_then(Value::as_u64) {
+                ctx["continuesFrom"] = json!(n);
+            }
             Ok(("pick_topic", ctx))
         })()),
         "/schedule" => Some((|| {

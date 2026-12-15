@@ -18,6 +18,8 @@ export interface TopicIdea {
   notes?: string;
   /** Series this video belongs to, when started from a series episode recommendation chat. */
   seriesId?: string;
+  /** Episode number this episode continues from, or null/undefined for a new standalone story. */
+  continuesFrom?: number | null;
 }
 
 /** The three ideas of a reply: A2UI "Make this" buttons first, then the older ```json block. */

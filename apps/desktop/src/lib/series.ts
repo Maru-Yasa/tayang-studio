@@ -1,10 +1,46 @@
 import {
   SERIES_CONTEXT_FILE, SERIES_RECAP_END, SERIES_RECAP_START,
-  type ChatMessage, type MessagePart, type SeriesDetail,
+  type AgentId, type ChatMessage, type MessagePart, type SeriesDetail, type Style, type VideoKind, type VideoLanguage,
 } from '@tayang/shared';
+import { buildSeriesEpisodeIdeasPrompt } from '@tayang/skills';
 import { i18n } from '@/i18n';
-import { approveEpisodeRecap, listChats } from '@/lib/ipc';
+import { approveEpisodeRecap, createChat, getSeriesDetail, listChats, listProjects, listStyles } from '@/lib/ipc';
+import { useApp } from '@/state/app';
 import { useChat } from '@/state/chat';
+
+const KINDS: VideoKind[] = ['explainer', 'promo', 'quote', 'news', 'tutorial', 'data', 'event'];
+const SERIES_CHAT_KEY = 'tayang:series-chats';
+
+export interface SeriesChatMeta {
+  seriesId: string;
+  continuesFrom: number | null;
+}
+
+const seriesChats = new Map<string, SeriesChatMeta>();
+
+export function rememberSeriesChat(chatId: string, meta: SeriesChatMeta) {
+  seriesChats.set(chatId, meta);
+  try {
+    const raw = localStorage.getItem(SERIES_CHAT_KEY);
+    const map: Record<string, SeriesChatMeta | string> = raw ? JSON.parse(raw) : {};
+    map[chatId] = meta;
+    localStorage.setItem(SERIES_CHAT_KEY, JSON.stringify(map));
+  } catch { /* ignore storage errors */ }
+}
+
+export function seriesForChat(chatId: string): SeriesChatMeta | undefined {
+  const hit = seriesChats.get(chatId);
+  if (hit) return hit;
+  try {
+    const raw = localStorage.getItem(SERIES_CHAT_KEY);
+    const map: Record<string, SeriesChatMeta | string> = raw ? JSON.parse(raw) : {};
+    const entry = map[chatId];
+    if (!entry) return undefined;
+    return typeof entry === 'string' ? { seriesId: entry, continuesFrom: null } : entry;
+  } catch {
+    return undefined;
+  }
+}
 
 export function recapFromMessages(messages: ChatMessage[]): string {
   for (const message of [...messages].reverse()) {
@@ -76,4 +112,74 @@ export async function askForRecap(projectId: string): Promise<string> {
   const recap = recapFromMessages(useChat.getState().messages[chat.id] ?? []);
   if (!recap) throw new Error(i18n.t('series.noRecapDraft'));
   return recap;
+}
+
+export async function startSeriesEpisodeIdeaChat(opts: {
+  seriesId: string;
+  continuesFrom: number | null;
+  agent: AgentId;
+  language: VideoLanguage;
+  styleId?: string | null;
+}): Promise<string> {
+  const detail = await syncEpisodeRecaps(await getSeriesDetail(opts.seriesId));
+  const synced = await listStyles().catch(() => [] as Style[]);
+  let inheritedStyle = opts.styleId ?? null;
+  if (!inheritedStyle && detail.episodes.length > 0) {
+    const projects = await listProjects().catch(() => []);
+    for (const ep of [...detail.episodes].reverse()) {
+      if (!ep.projectId) continue;
+      const proj = projects.find((p) => p.id === ep.projectId);
+      if (proj?.styleId) {
+        inheritedStyle = proj.styleId;
+        break;
+      }
+    }
+  }
+  const sourceEp = opts.continuesFrom !== null
+    ? detail.episodes.find((ep) => ep.number === opts.continuesFrom && ep.approvedRecap)
+    : undefined;
+  const continuesFrom = sourceEp ? sourceEp.number : null;
+  const nextNumber = (detail.episodes.at(-1)?.number ?? 0) + 1;
+  const existingTitles = detail.episodes.map((ep) => ep.title);
+  const epChat = await createChat(null, opts.agent, detail.series.name);
+  rememberSeriesChat(epChat.id, { seriesId: detail.series.id, continuesFrom });
+  useChat.getState().rememberChat(epChat);
+  const userMessage = continuesFrom !== null
+    ? i18n.t('chat.suggestEpisodeContinue', { name: detail.series.name, episode: continuesFrom })
+    : nextNumber === 1
+      ? i18n.t('chat.suggestEpisodeTitles', { name: detail.series.name })
+      : i18n.t('chat.suggestEpisodeNew', { name: detail.series.name });
+  void useChat.getState().send(
+    epChat.id,
+    [{ type: 'text', text: userMessage }],
+    {
+      agentId: opts.agent,
+      promptParts: [
+        {
+          type: 'text',
+          text: buildSeriesEpisodeIdeasPrompt(
+            detail.series,
+            KINDS,
+            opts.language,
+            synced.map((s) => ({ id: s.id, name: s.name })),
+            inheritedStyle,
+            {
+              continuesFrom: sourceEp && sourceEp.approvedRecap
+                ? { number: sourceEp.number, title: sourceEp.title, recap: sourceEp.approvedRecap }
+                : null,
+              existingTitles,
+              nextNumber,
+            },
+          ),
+        },
+      ],
+    },
+  );
+  useApp.getState().navigate({
+    name: 'chat',
+    chatId: epChat.id,
+    seriesId: detail.series.id,
+    ...(inheritedStyle ? { styleId: inheritedStyle } : {}),
+  });
+  return epChat.id;
 }

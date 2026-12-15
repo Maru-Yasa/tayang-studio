@@ -78,22 +78,36 @@ export function buildSeriesEpisodeIdeasPrompt(
   language: VideoLanguage,
   styles: TopicStyleRef[] = DEFAULT_TOPIC_STYLES,
   styleId?: string | null,
+  options?: {
+    continuesFrom?: { number: number; title: string; recap: string } | null;
+    existingTitles?: string[];
+    nextNumber?: number;
+  },
 ): string {
   const lang = language === 'id' ? 'Indonesian' : 'English';
   const list = styles.length ? styles : DEFAULT_TOPIC_STYLES;
+  const epNum = options?.nextNumber ?? 1;
+  const cont = options?.continuesFrom ?? null;
   const cast = series.profiles.length
     ? series.profiles.map((p) => `  - [${p.kind}] ${p.name}${p.description ? `: ${p.description}` : ''}`).join('\n')
     : '  - (none yet)';
+  const continuesField = cont ? `,"continuesFrom":${cont.number}` : '';
   const videoCall = series.id
-    ? `curl -s -X POST "$TAYANG_AI_URL/video" -H "Authorization: Bearer $TAYANG_AI_TOKEN" -d '{"title":"<the idea title>","kind":"<kind>","lengthSec":<seconds>,"styleId":"<style id or empty>","notes":"<episode 1 direction>","seriesId":"${series.id}"}'`
+    ? `curl -s -X POST "$TAYANG_AI_URL/video" -H "Authorization: Bearer $TAYANG_AI_TOKEN" -d '{"title":"<the idea title>","kind":"<kind>","lengthSec":<seconds>,"styleId":"<style id or empty>","notes":"<episode story direction>","seriesId":"${series.id}"${continuesField}}'`
     : VIDEO_CALL;
   return [
-    `The user just created a new series and wants 3 Episode 1 title ideas. Write everything in ${lang}. Allowed kinds: ${kinds.join(', ')}.`,
+    cont
+      ? `The user wants 3 ideas for Episode ${epNum} of their series, CONTINUING the story from Episode ${cont.number}. Write everything in ${lang}. Allowed kinds: ${kinds.join(', ')}.`
+      : `The user wants 3 ideas for a new standalone Episode ${epNum} of their series (fresh self-contained story using the same cast & setting). Write everything in ${lang}. Allowed kinds: ${kinds.join(', ')}.`,
     '',
     `Series: ${series.name}`,
     ...(series.premise ? [`Premise: ${series.premise}`] : []),
     'Characters & settings:',
     cast,
+    ...(cont ? [`Continuing from Episode ${cont.number} ("${cont.title}"):`, `Recap: ${cont.recap}`] : []),
+    ...(options?.existingTitles?.length
+      ? [`Existing episodes (do not repeat): ${options.existingTitles.join(', ')}`]
+      : []),
     ...(styleId ? [`Preferred styleId: "${styleId}"`] : []),
     '',
     'Rules:',
@@ -102,11 +116,11 @@ export function buildSeriesEpisodeIdeasPrompt(
     ...list.map((s) => `  - ${s.name} (styleId "${s.id}")${STYLE_FIT[s.id] ? `: best for ${STYLE_FIT[s.id]}` : ''}`),
     '',
     'How to reply:',
-    `1. Write 3 compelling Episode 1 title ideas clearly in normal chat text in ${lang} (title + 1-line hook/direction featuring the series characters and setting).`,
+    `1. Write 3 compelling Episode ${epNum} title ideas clearly in normal chat text in ${lang} (title + 1-2 sentence story hook featuring the series characters and setting${cont ? ' and continuing directly from the recap' : ''}).`,
     '2. Ask the user to pick one using your tool for asking the user (Claude Code: AskUserQuestion; opencode: question; Codex: request_user_input), or numbered if you have no such tool.',
-    '3. When the user picks one (or writes their own), start Episode 1 by calling:',
+    `3. When the user picks one (or writes their own), start Episode ${epNum} by calling:`,
     `   ${videoCall}`,
-    '   Put the 1-2 sentence Episode 1 story direction in `notes` and use the series `styleId` if set. Then end your turn.',
+    `   Put the 1-2 sentence Episode ${epNum} story direction in \`notes\` and use the series \`styleId\` if set. Then end your turn.`,
     '4. Never write raw JSON for the user to copy.',
   ].join('\n');
 }
@@ -150,7 +164,7 @@ const NOTES_MAX = 600;
  */
 export function topicIdeaFromAction(
   context: Record<string, unknown>,
-): { title: string; kind: VideoKind; lengthSec: number; styleId?: string; notes?: string; seriesId?: string } | null {
+): { title: string; kind: VideoKind; lengthSec: number; styleId?: string; notes?: string; seriesId?: string; continuesFrom?: number | null } | null {
   const title = typeof context.title === 'string' ? context.title.trim() : '';
   if (!title) return null;
   const kind = VIDEO_KINDS.includes(context.kind as VideoKind) ? (context.kind as VideoKind) : 'explainer';
@@ -159,7 +173,17 @@ export function topicIdeaFromAction(
   const styleId = typeof context.styleId === 'string' && context.styleId ? context.styleId : undefined;
   const notes = typeof context.notes === 'string' ? context.notes.trim().slice(0, NOTES_MAX) : '';
   const seriesId = typeof context.seriesId === 'string' && context.seriesId.trim() ? context.seriesId.trim() : undefined;
-  return { title, kind, lengthSec, ...(styleId ? { styleId } : {}), ...(notes ? { notes } : {}), ...(seriesId ? { seriesId } : {}) };
+  const rawCont = context.continuesFrom;
+  const continuesFrom = typeof rawCont === 'number' && Number.isInteger(rawCont) && rawCont > 0 ? rawCont : undefined;
+  return {
+    title,
+    kind,
+    lengthSec,
+    ...(styleId ? { styleId } : {}),
+    ...(notes ? { notes } : {}),
+    ...(seriesId ? { seriesId } : {}),
+    ...(continuesFrom !== undefined ? { continuesFrom } : {}),
+  };
 }
 
 export function seriesFromAction(context: Record<string, unknown>): {

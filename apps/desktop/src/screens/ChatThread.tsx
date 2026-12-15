@@ -1,8 +1,8 @@
 import { startAutopilotChat } from '@/lib/autopilotChat';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { AgentId, ChatMessage, MessagePart, Project, Style, VideoKind } from '@tayang/shared';
-import { buildSeriesEpisodeIdeasPrompt, seriesFromAction, topicIdeaFromAction } from '@tayang/skills';
+import type { AgentId, ChatMessage, MessagePart, Project } from '@tayang/shared';
+import { seriesFromAction, topicIdeaFromAction } from '@tayang/skills';
 import { Composer, type MentionRef } from '@/components/Composer';
 import { MessageList } from '@/components/MessageList';
 import { PermissionCard } from '@/components/PermissionCard';
@@ -11,7 +11,8 @@ import { ScrollToBottom } from '@/components/ScrollToBottom';
 import { stylesFor, TemplateChip, templateOf, useChipTemplate, useStyles } from '@/components/TemplateChip';
 import { TraceButton } from '@/components/TraceDialog';
 import { TurnRail } from '@/components/TurnRail';
-import { createChat, getSeriesDetail, listProjects, listStyles, saveSeries } from '@/lib/ipc';
+import { getSeriesDetail, listProjects, saveSeries } from '@/lib/ipc';
+import { seriesForChat, startSeriesEpisodeIdeaChat } from '@/lib/series';
 import { lastMentionedStyle, mentionContext, mentionedIn, styleContext } from '@/lib/mentions';
 import { ideasFromReply, startTopic, type TopicIdea } from '@/lib/topics';
 import { extractA2ui } from '@/a2ui/parse';
@@ -22,29 +23,6 @@ import type { A2uiAction } from '@/a2ui/render';
 import { useUsage } from '@/state/usage';
 
 const NO_MESSAGES: never[] = [];
-const KINDS: VideoKind[] = ['explainer', 'promo', 'quote', 'news', 'tutorial', 'data', 'event'];
-const SERIES_CHAT_KEY = 'tayang:series-chats';
-const seriesChats = new Map<string, string>();
-function rememberSeriesChat(chatId: string, seriesId: string) {
-  seriesChats.set(chatId, seriesId);
-  try {
-    const raw = localStorage.getItem(SERIES_CHAT_KEY);
-    const map: Record<string, string> = raw ? JSON.parse(raw) : {};
-    map[chatId] = seriesId;
-    localStorage.setItem(SERIES_CHAT_KEY, JSON.stringify(map));
-  } catch { /* ignore storage errors */ }
-}
-function seriesForChat(chatId: string): string | undefined {
-  const hit = seriesChats.get(chatId);
-  if (hit) return hit;
-  try {
-    const raw = localStorage.getItem(SERIES_CHAT_KEY);
-    const map: Record<string, string> = raw ? JSON.parse(raw) : {};
-    return map[chatId];
-  } catch {
-    return undefined;
-  }
-}
 /** Chats whose topic pick is still setting up, across remounts: a second pick waits for the first. */
 const picking = new Set<string>();
 
@@ -146,13 +124,15 @@ export function ChatThread({ chatId, draft, styleId: routeStyleId, seriesId }: {
       // The idea's own style wins when it is a synced one; else the template chip's style, else the
       // style the user last mentioned here (a copied style has no template, so no chip).
       const chatStyle = chipTemplate ?? styleId ?? lastMentionedStyle(useChat.getState().messages[chatId]);
-      const targetSeriesId = idea.seriesId ?? seriesId ?? seriesForChat(chatId);
+      const remembered = seriesForChat(chatId);
+      const targetSeriesId = idea.seriesId ?? seriesId ?? remembered?.seriesId;
+      const targetContinuesFrom = idea.continuesFrom ?? remembered?.continuesFrom ?? null;
       const episode = targetSeriesId
         ? await getSeriesDetail(targetSeriesId).then((d) => ({
             seriesId: targetSeriesId,
             direction: idea.notes || idea.title,
             lengthSec: idea.lengthSec,
-            continuesFrom: null,
+            continuesFrom: targetContinuesFrom,
             profiles: d.series.profiles,
             assetIds: d.series.assetIds,
           })).catch(() => undefined)
@@ -192,34 +172,12 @@ export function ChatThread({ chatId, draft, styleId: routeStyleId, seriesId }: {
         const chatStyle = spec.styleId ?? chipTemplate ?? styleId ?? lastMentionedStyle(useChat.getState().messages[chatId]);
         setStyleId(null);
         await appendSystem(chatId, stored('chat.seriesStarted', { name: created.name }));
-        const epChat = await createChat(null, agent, created.name);
-        rememberSeriesChat(epChat.id, created.id);
-        useChat.getState().rememberChat(epChat);
-        const synced = await listStyles().catch(() => [] as Style[]);
-        void useChat.getState().send(
-          epChat.id,
-          [{ type: 'text', text: t('chat.suggestEpisodeTitles', { name: created.name }) }],
-          {
-            agentId: agent,
-            promptParts: [
-              {
-                type: 'text',
-                text: buildSeriesEpisodeIdeasPrompt(
-                  created,
-                  KINDS,
-                  settings.language,
-                  synced.map((s) => ({ id: s.id, name: s.name })),
-                  chatStyle,
-                ),
-              },
-            ],
-          },
-        );
-        useApp.getState().navigate({
-          name: 'chat',
-          chatId: epChat.id,
+        await startSeriesEpisodeIdeaChat({
           seriesId: created.id,
-          ...(chatStyle ? { styleId: chatStyle } : {}),
+          continuesFrom: null,
+          agent,
+          language: settings.language,
+          styleId: chatStyle,
         });
       } catch (e) {
         setBusy(false);
@@ -352,6 +310,13 @@ export function ChatThread({ chatId, draft, styleId: routeStyleId, seriesId }: {
             onMention={setMention}
             agentId={agent}
             onAgentChange={(a) => void switchAgent(a)}
+            onSeriesEpisode={settings ? ({ seriesId: sid, continuesFrom }) => void startSeriesEpisodeIdeaChat({
+              seriesId: sid,
+              continuesFrom,
+              agent,
+              language: settings.language,
+              styleId: chipTemplate ?? styleId,
+            }).catch((e) => setError(t('chat.couldntStartChat', { message: e instanceof Error ? e.message : String(e) }))) : undefined}
           />
           {error && (
             <p role="alert" className="m-0 mt-2 text-xs text-orange-light">

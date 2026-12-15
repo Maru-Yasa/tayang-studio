@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
-import { ArrowUp, AtSign, Check, ChevronDown, File as FileIcon, Loader2, Palette, Paperclip, Square, X, Zap } from 'lucide-react';
-import type { AgentId, AgentInfo, MessagePart, Project, Style } from '@tayang/shared';
+import { ArrowUp, AtSign, Check, ChevronDown, ChevronLeft, Clapperboard, File as FileIcon, Loader2, Palette, Paperclip, Square, X, Zap } from 'lucide-react';
+import type { AgentId, AgentInfo, MessagePart, Project, Series, SeriesDetail, Style } from '@tayang/shared';
 import { AgentLogo } from '@/components/AgentLogo';
 import { FrameChip } from '@/components/MessageList';
 import { filterProjects, filterStyles, MentionMenu, styleKey, videoKey } from '@/components/MentionMenu';
@@ -19,7 +19,8 @@ import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { AGENT_NAMES } from '@/lib/agents';
-import { assetUrl, attachFile, detectAgents, setAgentModel } from '@/lib/ipc';
+import { assetUrl, attachFile, detectAgents, getSeriesDetail, listSeries, setAgentModel } from '@/lib/ipc';
+import { syncEpisodeRecaps } from '@/lib/series';
 import { cn } from '@/lib/utils';
 import { useApp } from '@/state/app';
 import { autoOn, useChat, type StyleRef } from '@/state/chat';
@@ -274,6 +275,142 @@ export function ModelPicker({ agent, chatId, disabled }: { agent: AgentId; chatI
   );
 }
 
+function SeriesEpisodePicker({
+  disabled,
+  onPick,
+}: {
+  disabled: boolean;
+  onPick(selection: { seriesId: string; continuesFrom: number | null }): void | Promise<void>;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [seriesList, setSeriesList] = useState<Series[]>([]);
+  const [selected, setSelected] = useState<SeriesDetail | null>(null);
+
+  const onOpenChange = (next: boolean) => {
+    setOpen(next);
+    if (!next) {
+      setSelected(null);
+      return;
+    }
+    setLoading(true);
+    listSeries()
+      .then((rows) => setSeriesList((rows ?? []).filter((r) => !r.archivedAt)))
+      .catch(() => setSeriesList([]))
+      .finally(() => setLoading(false));
+  };
+
+  const selectSeries = (s: Series) => {
+    setLoading(true);
+    getSeriesDetail(s.id)
+      .then((d) => syncEpisodeRecaps(d))
+      .then((d) => setSelected(d))
+      .catch(() => setSelected(null))
+      .finally(() => setLoading(false));
+  };
+
+  const choose = (continuesFrom: number | null) => {
+    if (!selected) return;
+    const id = selected.series.id;
+    setOpen(false);
+    setSelected(null);
+    void onPick({ seriesId: id, continuesFrom });
+  };
+
+  const recapEpisodes = selected
+    ? [...(selected.episodes ?? [])].reverse().filter((ep) => Boolean(ep.approvedRecap))
+    : [];
+
+  return (
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <Tip label={t('composer.seriesEpisode')}>
+        <PopoverTrigger asChild disabled={disabled}>
+          <button
+            type="button"
+            aria-label={t('composer.seriesEpisode')}
+            disabled={disabled}
+            className={cn(ICON_BUTTON, open && 'bg-raised text-foreground')}
+          >
+            <Clapperboard size={16} strokeWidth={1.5} aria-hidden="true" />
+          </button>
+        </PopoverTrigger>
+      </Tip>
+      <PopoverContent side="top" align="start" className="w-72 border-hairline bg-card p-2">
+        {loading ? (
+          <div className="flex items-center justify-center gap-2 py-4 text-xs text-text-3">
+            <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+            {t('series.loading')}
+          </div>
+        ) : !selected ? (
+          <div className="flex flex-col gap-1">
+            <span className="px-2 py-1 text-[11px] font-medium text-text-3">{t('composer.pickSeries')}</span>
+            {seriesList.length === 0 ? (
+              <span className="px-2 py-2 text-xs text-text-2">{t('composer.noSeriesYet')}</span>
+            ) : (
+              <ul className="m-0 flex max-h-56 list-none flex-col gap-0.5 overflow-y-auto p-0">
+                {seriesList.map((s) => (
+                  <li key={s.id}>
+                    <button
+                      type="button"
+                      onClick={() => selectSeries(s)}
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-md border-none bg-transparent px-2 py-1.5 text-left text-xs text-foreground hover:bg-raised"
+                    >
+                      <Clapperboard size={14} className="shrink-0 text-primary" aria-hidden="true" />
+                      <span className="min-w-0 flex-1 truncate">{s.name}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSelected(null)}
+              className="flex w-fit cursor-pointer items-center gap-1 border-none bg-transparent px-1 py-0.5 text-[11px] text-text-3 hover:text-foreground"
+            >
+              <ChevronLeft size={12} aria-hidden="true" />
+              <span className="max-w-52 truncate font-medium text-foreground">{selected.series.name}</span>
+            </button>
+            <span className="px-2 text-[11px] text-text-3">{t('composer.chooseEpisodeMode')}</span>
+            <button
+              type="button"
+              onClick={() => choose(null)}
+              className="flex w-full cursor-pointer flex-col gap-0.5 rounded-md border border-border bg-transparent px-2.5 py-2 text-left text-xs text-foreground hover:bg-raised"
+            >
+              <span className="font-medium">{t('composer.newEpisodeStory')}</span>
+              <span className="text-[11px] text-text-3">{t('series.standalone')}</span>
+            </button>
+            <div className="flex flex-col gap-1 rounded-md border border-border p-1.5">
+              <span className="px-1 text-[11px] font-medium text-text-3">{t('series.continuation')}</span>
+              {recapEpisodes.length === 0 ? (
+                <span className="px-1 py-1 text-[11px] text-text-3">{t('series.noApprovedRecap')}</span>
+              ) : (
+                <ul className="m-0 flex max-h-40 list-none flex-col gap-0.5 overflow-y-auto p-0">
+                  {recapEpisodes.map((ep) => (
+                    <li key={ep.number}>
+                      <button
+                        type="button"
+                        onClick={() => choose(ep.number)}
+                        className="flex w-full cursor-pointer flex-col gap-0.5 rounded border-none bg-transparent px-1.5 py-1.5 text-left text-xs text-foreground hover:bg-raised"
+                      >
+                        <span className="font-medium">{t('composer.continueFromEpisode', { number: ep.number })}</span>
+                        <span className="truncate text-[11px] text-text-3">{ep.title}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 export function Composer({
   chatId,
   onSend,
@@ -294,6 +431,7 @@ export function Composer({
   styles,
   styleHint,
   autoFocus,
+  onSeriesEpisode,
 }: {
   chatId: string | null;
   /** Resolve to false when sending failed: the draft is then kept. */
@@ -327,6 +465,8 @@ export function Composer({
   styleHint?: string;
   /** Takes the focus, and takes it back each time the box is enabled again (after a turn). */
   autoFocus?: boolean;
+  /** Shows a Series Episode shortcut in the toolbar to pick a series + continuing/new episode. */
+  onSeriesEpisode?(selection: { seriesId: string; continuesFrom: number | null }): void | Promise<void>;
 }) {
   const { t } = useTranslation();
   const defaultAgent = useApp((s) => s.settings?.defaultAgent ?? 'claude');
@@ -660,6 +800,7 @@ export function Composer({
                   </button>
                 </Tip>
               )}
+              {onSeriesEpisode && <SeriesEpisodePicker disabled={!!disabled} onPick={onSeriesEpisode} />}
               {sees && <span className="min-w-0 truncate text-xs text-text-3">{t('composer.sees', { title: sees })}</span>}
               </div>
               {disabled && onStop ? (
