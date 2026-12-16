@@ -6,7 +6,6 @@ import { findPlan, type BillingStatus } from '@tayang/shared';
 import { Button } from '@/components/Button';
 import { Oyen } from '@/components/Oyen';
 import { formatIdr } from '@/lib/billing';
-import { track } from '@/lib/analytics';
 import { cn } from '@/lib/utils';
 import { uiLanguage } from '@/i18n';
 import { useApp } from '@/state/app';
@@ -63,11 +62,9 @@ export function UpgradeCard({ where, className }: { where: 'sidebar' | 'calendar
     } catch {
       // No storage: it just comes back next time.
     }
-    track('upgrade card dismissed', { where });
     setHidden(true);
   };
   const open = () => {
-    track('upgrade card clicked', { where });
     navigate({ name: 'plans', plan: PLAN });
   };
 

@@ -3,7 +3,6 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BillingStatus } from '@tayang/shared';
 
-vi.mock('@/lib/analytics', () => ({ track: vi.fn() }));
 
 import { lacksVoice, UpgradeCard } from '@/components/UpgradeCard';
 import { useApp } from '@/state/app';

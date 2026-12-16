@@ -22,7 +22,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data: blob: https://studio.tayang.app http://localhost:8787 http://127.0.0.1:8787 https://i.ytimg.com; media-src 'self' asset: http://asset.localhost blob: https://studio.tayang.app http://localhost:8787 http://127.0.0.1:8787; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src http://127.0.0.1:*; connect-src 'self' ipc: http://ipc.localhost https://us.i.posthog.com",
+      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data: blob: https://studio.tayang.app http://localhost:8787 http://127.0.0.1:8787 https://i.ytimg.com; media-src 'self' asset: http://asset.localhost blob: https://studio.tayang.app http://localhost:8787 http://127.0.0.1:8787; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src http://127.0.0.1:*; connect-src 'self' ipc: http://ipc.localhost",
       "assetProtocol": {
         "enable": true,
         "scope": {

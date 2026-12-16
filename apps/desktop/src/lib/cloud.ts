@@ -139,7 +139,7 @@ export async function runCloudRenderToLocal(
       ? declaredSeconds
       : zip.durationSec && zip.durationSec > 0
         ? Math.ceil(zip.durationSec)
-        : 90;
+        : 30;
   const seconds = Math.min(90, Math.max(1, rawSeconds));
   const upload = await cloudRenderUploadUrl(zip.sizeBytes);
   await cloudRenderUploadFile(upload.uploadUrl, zip.zipPath);

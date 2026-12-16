@@ -21,10 +21,9 @@ import {
 } from '@/lib/ipc';
 import { i18n } from '@/i18n';
 import { stored } from '@/lib/stored';
-import { agentErrorText, trackAgentError } from '@/lib/agents';
+import { agentErrorText } from '@/lib/agents';
 import { onAgentUpdate, onPermission } from '@/lib/events';
 import { refreshJobs } from '@/state/jobs';
-import { track } from '@/lib/analytics';
 
 /** `finishing`: the agent is done and Tayang is saving the style and making its preview; it can't be cancelled. */
 export type StudyPhase = 'idle' | 'running' | 'finishing' | 'done' | 'failed';
@@ -130,7 +129,6 @@ export const useStudy = create<StudyState>((set, get) => {
 
   /** `note` is what the job board keeps; it defaults to the message shown now. */
   const fail = async (message: string, note: string = message) => {
-    track('style study failed', { agent });
     const { studyId, url } = get();
     dropRequests();
     set({ phase: 'failed', error: message });
@@ -199,7 +197,6 @@ export const useStudy = create<StudyState>((set, get) => {
       await cleanUp(studyId);
       if (!mine()) return;
       set((s) => ({ phase: 'done', request: null, error: null, savedVersion: s.savedVersion + 1 }));
-      track('style copied', { engine: parsed.engine ?? 'unknown', restudy: !!restyle, agent, sheets: references.length });
       await writeJob('done', parsed.name, studyId, url);
     } catch (e) {
       if (mine()) await fail(e instanceof Error ? e.message : String(e));
@@ -218,7 +215,6 @@ export const useStudy = create<StudyState>((set, get) => {
           else set((s) => ({ toolCalls: s.toolCalls + (update.status === 'done' ? 1 : 0) }));
         }
         else if (update.kind === 'error') {
-          trackAgentError(update.message, agent);
           void fail(agentErrorText(update.message, agent), agentErrorText(update.message, agent, 'en'));
         }
         else if (update.kind === 'done') void finish();

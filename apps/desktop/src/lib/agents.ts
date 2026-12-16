@@ -1,6 +1,5 @@
 import type { AgentId } from '@tayang/shared';
 import { i18n } from '@/i18n';
-import { trackError } from '@/lib/analytics';
 
 export const AGENT_NAMES: Record<AgentId, string> = {
   claude: 'Claude Code',
@@ -41,16 +40,6 @@ const UNSUPPORTED_MODEL = /model_not_found|model\b.*\b(not supported|does not ex
 /** Whether an agent error says the account can't use the model. */
 export function isUnsupportedModel(message: string | null | undefined): boolean {
   return UNSUPPORTED_MODEL.test(message ?? '');
-}
-
-/** Counts agent errors worth fixing in Tayang, grouped by cause so they don't hide among others. */
-export function trackAgentError(message: string | null | undefined, agent: AgentId): void {
-  if (!isUnsupportedModel(message)) return;
-  trackError(new Error(message ?? ''), 'agent_turn', {
-    agent,
-    $exception_fingerprint: 'agent:model-unavailable',
-    $issue_name: 'Agent: the account cannot use the model',
-  });
 }
 
 /** JSON-RPC -32000 is ACP's "authentication required". */
