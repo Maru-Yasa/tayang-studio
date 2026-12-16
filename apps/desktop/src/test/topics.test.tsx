@@ -13,6 +13,7 @@ vi.mock('@/lib/ipc', () => ({
   updateSlot: vi.fn(),
   listProjects: vi.fn(),
   createProject: vi.fn(),
+  createSeriesEpisode: vi.fn(),
   makeStyleSheets: vi.fn(async () => []),
   keepStyleRefs: vi.fn(async () => []),
   copyStyleRefs: vi.fn(async () => 0),
@@ -293,6 +294,25 @@ describe('createTopicProject', () => {
     await startTopic({ ...idea, notes: 'no voice-over, no music' }, { settings, agent: 'claude' });
     await waitFor(() => expect(ipc.agentPrompt).toHaveBeenCalled());
     expect(JSON.stringify(vi.mocked(ipc.agentPrompt).mock.calls[0]![1])).toContain('What I asked for: no voice-over, no music');
+  });
+
+  it('starts the episode in its saved chat and preserves the series brief when the style template fails', async () => {
+    const style = { ...atlas, template: { sha256: 'a', size: 1, version: 1 } };
+    vi.mocked(ipc.listStyles).mockResolvedValue([style]);
+    vi.mocked(ipc.installStyleTemplate).mockRejectedValue('offline');
+    vi.mocked(ipc.createSeriesEpisode).mockResolvedValue([{ id: 'p1', title: idea.title }, { id: 'chat-1', projectId: 'p1' }] as never);
+    const episode = {
+      seriesId: 'series-1', direction: 'Rani takes the last train.', lengthSec: 45,
+      continuesFrom: 2, profiles: [], assetIds: [],
+    };
+    await startTopic(idea, { settings, agent: 'claude', styleId: style.id, episode });
+    expect(ipc.createSeriesEpisode).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('tayang-series-context.json'), episode, 'claude');
+    expect(ipc.createChat).not.toHaveBeenCalled();
+    expect(ipc.writeBrief).toHaveBeenCalledWith('p1', expect.stringContaining('tayang-series-context.json'));
+    expect(useApp.getState().route).toEqual({ name: 'chat', chatId: 'chat-1', seriesId: 'series-1' });
+    await waitFor(() => expect(ipc.agentPrompt).toHaveBeenCalledWith('chat-1', expect.arrayContaining([
+      { type: 'text', text: expect.stringContaining('tayang-series-context.json') },
+    ])));
   });
 });
 

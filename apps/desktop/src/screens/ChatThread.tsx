@@ -2,7 +2,7 @@ import { startAutopilotChat } from '@/lib/autopilotChat';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AgentId, ChatMessage, MessagePart, Project } from '@tayang/shared';
-import { topicIdeaFromAction } from '@tayang/skills';
+import { seriesFromAction, topicIdeaFromAction } from '@tayang/skills';
 import { Composer, type MentionRef } from '@/components/Composer';
 import { MessageList } from '@/components/MessageList';
 import { PermissionCard } from '@/components/PermissionCard';
@@ -11,7 +11,8 @@ import { ScrollToBottom } from '@/components/ScrollToBottom';
 import { stylesFor, TemplateChip, templateOf, useChipTemplate, useStyles } from '@/components/TemplateChip';
 import { TraceButton } from '@/components/TraceDialog';
 import { TurnRail } from '@/components/TurnRail';
-import { listProjects } from '@/lib/ipc';
+import { getSeriesDetail, listProjects, saveSeries } from '@/lib/ipc';
+import { seriesForChat, startSeriesEpisodeIdeaChat } from '@/lib/series';
 import { lastMentionedStyle, mentionContext, mentionedIn, styleContext } from '@/lib/mentions';
 import { ideasFromReply, startTopic, type TopicIdea } from '@/lib/topics';
 import { extractA2ui } from '@/a2ui/parse';
@@ -37,7 +38,7 @@ function topicCards(messages: ChatMessage[], streaming: boolean): TopicIdea[] {
  * A chat without a project: what New chat becomes after its first send, and what Recent opens. The
  * conversation, the composer and topic cards, without the project's header and preview.
  */
-export function ChatThread({ chatId, draft, styleId: routeStyleId }: { chatId: string; draft?: string; styleId?: string }) {
+export function ChatThread({ chatId, draft, styleId: routeStyleId, seriesId }: { chatId: string; draft?: string; styleId?: string; seriesId?: string }) {
   const { t } = useTranslation();
   const settings = useApp((s) => s.settings);
   const row = useChat((s) => s.rows[chatId]);
@@ -123,7 +124,20 @@ export function ChatThread({ chatId, draft, styleId: routeStyleId }: { chatId: s
       // The idea's own style wins when it is a synced one; else the template chip's style, else the
       // style the user last mentioned here (a copied style has no template, so no chip).
       const chatStyle = chipTemplate ?? styleId ?? lastMentionedStyle(useChat.getState().messages[chatId]);
-      await startTopic(idea, { settings, agent, styleId: chatStyle, onStatus: setSetupLine });
+      const remembered = seriesForChat(chatId);
+      const targetSeriesId = idea.seriesId ?? seriesId ?? remembered?.seriesId;
+      const targetContinuesFrom = idea.continuesFrom ?? remembered?.continuesFrom ?? null;
+      const episode = targetSeriesId
+        ? await getSeriesDetail(targetSeriesId).then((d) => ({
+            seriesId: targetSeriesId,
+            direction: idea.notes || idea.title,
+            lengthSec: idea.lengthSec,
+            continuesFrom: targetContinuesFrom,
+            profiles: d.series.profiles,
+            assetIds: d.series.assetIds,
+          })).catch(() => undefined)
+        : undefined;
+      await startTopic(idea, { settings, agent, styleId: chatStyle, ...(episode ? { episode } : {}), onStatus: setSetupLine });
       setStyleId(null);
       const { summary, ...action } = card ?? { summary: '' };
       await appendSystem(
@@ -139,6 +153,42 @@ export function ChatThread({ chatId, draft, styleId: routeStyleId }: { chatId: s
       picking.delete(chatId);
     }
   };
+
+  // The agent asked Tayang to create a series (POST /series) -> save it and open a new chat recommending Episode 1 titles.
+  const pendingSeries = useChat((s) => (s.actions[chatId] ?? []).some((a) => a.name === 'create_series'));
+  useEffect(() => {
+    if (!pendingSeries || streaming || busy || !settings || picking.has(chatId)) return;
+    const a = useChat.getState().takeAction(chatId, 'create_series');
+    const spec = a && seriesFromAction(a.context);
+    if (!spec) return;
+    picking.add(chatId);
+    setBusy(true);
+    setSetupLine(t('chat.settingUp'));
+    setError(null);
+    void (async () => {
+      try {
+        const profiles = spec.profiles.map((p) => ({ ...p, id: crypto.randomUUID(), assetIds: [] }));
+        const created = await saveSeries(null, { name: spec.name, premise: spec.premise, profiles, assetIds: [] });
+        const chatStyle = spec.styleId ?? chipTemplate ?? styleId ?? lastMentionedStyle(useChat.getState().messages[chatId]);
+        setStyleId(null);
+        await appendSystem(chatId, stored('chat.seriesStarted', { name: created.name }));
+        await startSeriesEpisodeIdeaChat({
+          seriesId: created.id,
+          continuesFrom: null,
+          agent,
+          language: settings.language,
+          styleId: chatStyle,
+        });
+      } catch (e) {
+        setBusy(false);
+        setSetupLine(null);
+        setError(t('chat.couldntStartTopic', { title: spec.name, message: e instanceof Error ? e.message : String(e) }));
+      } finally {
+        picking.delete(chatId);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingSeries, streaming, busy, chatId]);
 
   // The agent asked Tayang to start a video (POST /video): once its turn is over, start it here.
   const pendingPick = useChat((s) => (s.actions[chatId] ?? []).some((a) => a.name === 'pick_topic'));
@@ -260,6 +310,13 @@ export function ChatThread({ chatId, draft, styleId: routeStyleId }: { chatId: s
             onMention={setMention}
             agentId={agent}
             onAgentChange={(a) => void switchAgent(a)}
+            onSeriesEpisode={settings ? ({ seriesId: sid, continuesFrom }) => void startSeriesEpisodeIdeaChat({
+              seriesId: sid,
+              continuesFrom,
+              agent,
+              language: settings.language,
+              styleId: chipTemplate ?? styleId,
+            }).catch((e) => setError(t('chat.couldntStartChat', { message: e instanceof Error ? e.message : String(e) }))) : undefined}
           />
           {error && (
             <p role="alert" className="m-0 mt-2 text-xs text-orange-light">

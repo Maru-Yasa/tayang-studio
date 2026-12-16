@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArchiveRestore } from 'lucide-react';
-import type { Job, RecentChat } from '@tayang/shared';
+import type { Job, RecentChat, Series } from '@tayang/shared';
 import { Button } from '@/components/Button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { listArchivedChats, listJobs, purgeArchive, setJobsArchived, setThreadArchived } from '@/lib/ipc';
+import { listArchivedChats, listJobs, listSeries, purgeArchive, setJobsArchived, setSeriesArchived, setThreadArchived } from '@/lib/ipc';
 import { ago } from '@/lib/time';
 import { useApp } from '@/state/app';
 import { refreshJobs } from '@/state/jobs';
@@ -16,6 +16,7 @@ export function ArchiveSection() {
   const { t } = useTranslation();
   const [chats, setChats] = useState<RecentChat[]>([]);
   const [cards, setCards] = useState<Job[]>([]);
+  const [series, setSeries] = useState<Series[]>([]);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -23,10 +24,11 @@ export function ArchiveSection() {
   const version = useApp((s) => s.projectsVersion);
 
   const load = useCallback(() => {
-    Promise.all([listArchivedChats(), listJobs()])
-      .then(([c, j]) => {
+    Promise.all([listArchivedChats(), listJobs(), listSeries().catch(() => [] as Series[])])
+      .then(([c, j, s]) => {
         setChats(c);
         setCards(j.filter((x) => x.archivedAt).sort((a, b) => (b.archivedAt ?? '').localeCompare(a.archivedAt ?? '')));
+        setSeries((s ?? []).filter((x) => x.archivedAt).sort((a, b) => (b.archivedAt ?? '').localeCompare(a.archivedAt ?? '')));
       })
       .catch((e) => setError(t('archive.failed', { message: message(e) })));
   }, [t]);
@@ -75,6 +77,12 @@ export function ArchiveSection() {
           emptyText={t('archive.noCards')}
           items={cards.map((j) => ({ id: j.id, name: j.title, at: j.archivedAt ?? j.updatedAt }))}
           onRestore={(id) => void act(() => setJobsArchived([id], false))}
+        />
+        <List
+          title={t('archive.series')}
+          emptyText={t('archive.noSeries')}
+          items={series.map((s) => ({ id: s.id, name: s.name, at: s.archivedAt ?? '' }))}
+          onRestore={(id) => void act(() => setSeriesArchived(id, false))}
         />
       </div>
       <div className="flex items-center gap-3">

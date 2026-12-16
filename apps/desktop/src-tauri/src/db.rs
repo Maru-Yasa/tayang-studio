@@ -76,6 +76,16 @@ CREATE TABLE IF NOT EXISTS autopilot_slots (
   id TEXT PRIMARY KEY, autopilot_id TEXT NOT NULL, due_at TEXT NOT NULL, status TEXT NOT NULL,
   project_id TEXT, error TEXT, UNIQUE(autopilot_id, due_at)
 );
+CREATE TABLE IF NOT EXISTS series (id TEXT PRIMARY KEY, definition TEXT NOT NULL, archived_at TEXT);
+CREATE TABLE IF NOT EXISTS series_assets (
+  id TEXT PRIMARY KEY, series_id TEXT NOT NULL, name TEXT NOT NULL, file_name TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS series_assets_series ON series_assets(series_id);
+CREATE TABLE IF NOT EXISTS series_episodes (
+  series_id TEXT NOT NULL, number INTEGER NOT NULL, project_id TEXT UNIQUE, title TEXT NOT NULL,
+  continues_from INTEGER, length_sec INTEGER NOT NULL, context TEXT NOT NULL, approved_recap TEXT,
+  PRIMARY KEY (series_id, number)
+);
 ";
 
 // Column lists use camelCase aliases so rows deserialize straight into the serde types.
@@ -263,7 +273,7 @@ fn bind_values<T: serde::Serialize>(item: &T, keys: &[&str]) -> Result<Vec<Sql>>
     Ok(keys.iter().map(|k| sql_from_json(v.get(*k).unwrap_or(&Value::Null))).collect())
 }
 
-fn query_as<T: DeserializeOwned>(
+pub(crate) fn query_as<T: DeserializeOwned>(
     conn: &Connection,
     sql: &str,
     args: &[&dyn rusqlite::ToSql],
@@ -316,7 +326,7 @@ impl Db {
         Ok(Db { conn: Mutex::new(conn), home: Mutex::new(Default::default()) })
     }
 
-    fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+    pub(crate) fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -448,8 +458,12 @@ impl Db {
     }
 
     pub fn insert_project(&self, p: &Project) -> Result<()> {
+        Self::insert_project_on(&self.conn(), p)
+    }
+
+    pub(crate) fn insert_project_on(conn: &Connection, p: &Project) -> Result<()> {
         let vals = bind_values(p, &PROJECT_KEYS)?;
-        self.conn().execute(
+        conn.execute(
             "INSERT INTO projects (id, title, slug, folder, kind, format, language, status, \
              style_id, scheduled_at, duration_sec, created_at, updated_at, \
              review_state, posted_at, reminded_at, review_reminded_at, social_post_id) \
@@ -489,6 +503,7 @@ impl Db {
             "UPDATE jobs SET archived_at = COALESCE(archived_at, ?2), project_id = NULL WHERE project_id = ?1",
             rusqlite::params![id, stamp],
         )?;
+        tx.execute("UPDATE series_episodes SET project_id = NULL WHERE project_id = ?1", [id])?;
         tx.execute("DELETE FROM projects WHERE id = ?1", [id])?;
         tx.commit()?;
         Ok(chats)
@@ -556,6 +571,10 @@ impl Db {
     // ---- chats and messages ----
 
     pub fn create_chat(&self, project_id: Option<&str>, agent: AgentId, title: &str) -> Result<Chat> {
+        Self::create_chat_on(&self.conn(), project_id, agent, title)
+    }
+
+    pub(crate) fn create_chat_on(conn: &Connection, project_id: Option<&str>, agent: AgentId, title: &str) -> Result<Chat> {
         let chat = Chat {
             id: new_id(),
             project_id: project_id.map(str::to_string),
@@ -564,7 +583,7 @@ impl Db {
             created_at: now(),
         };
         let vals = bind_values(&chat, &["id", "projectId", "agentId", "title", "createdAt"])?;
-        self.conn().execute(
+        conn.execute(
             "INSERT INTO chats (id, project_id, agent_id, title, created_at) VALUES (?1,?2,?3,?4,?5)",
             params_from_iter(vals),
         )?;
@@ -810,9 +829,9 @@ impl Db {
         Ok(())
     }
 
-    /// Adds `archived_at` to chats and jobs in databases created before the archive.
+    /// Adds `archived_at` to chats, jobs, and series in databases created before the archive.
     fn migrate_archive(conn: &Connection) -> Result<()> {
-        for table in ["chats", "jobs"] {
+        for table in ["chats", "jobs", "series"] {
             let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
             let have = stmt
                 .query_map([], |r| r.get::<_, String>(1))?

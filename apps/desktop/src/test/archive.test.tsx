@@ -10,6 +10,8 @@ vi.mock('@/lib/ipc', () => ({
   purgeArchive: vi.fn().mockResolvedValue({ chats: 1, cards: 1 }),
   setJobsArchived: vi.fn().mockResolvedValue(undefined),
   listJobs: vi.fn(),
+  listSeries: vi.fn().mockResolvedValue([]),
+  setSeriesArchived: vi.fn().mockResolvedValue(undefined),
   deleteJob: vi.fn().mockResolvedValue(undefined),
   detectAgents: vi.fn().mockResolvedValue([]),
   listProjects: vi.fn().mockResolvedValue([]),

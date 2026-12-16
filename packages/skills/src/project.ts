@@ -1,10 +1,15 @@
-import { slugify, type Project, type Settings, type Style, type VideoLanguage } from '@tayang/shared';
+import { SERIES_CONTEXT_FILE, SERIES_RECAP_END, SERIES_RECAP_START, slugify, type Project, type Settings, type Style, type VideoLanguage } from '@tayang/shared';
 import { AI_ASSETS_RULE, FOREGROUND_RULE, LAYERS_RULE, POST_RULE, RENDERS_RULE, STYLE_REFS_DIR, frameCheckPrompt } from './frameCheck';
 
 const LANGUAGE: Record<VideoLanguage, string> = { id: 'Indonesian', en: 'English' };
 
 /** Sent before a project chat's prompt when the frame check is turned off in Settings. */
 export const SKIP_FRAME_CHECK = 'Skip the frame check this time.';
+
+export const THREE_TRANSPARENCY_RULE =
+  'Three.js 2D sprite/cutout rule (critical for cloud GPU `angle-egl`): on `<planeGeometry>` / `<meshBasicMaterial>` / `<meshStandardMaterial>` using `CanvasTexture` or transparent PNGs, NEVER combine `transparent` + `alphaTest` with default `depthWrite: true` (causes dark/striped rectangular boxes and depth-fighting on cloud render). For crisp 2D character/sprite cutouts, either omit `transparent` and use pure `alphaTest={0.5}` (cutout without blending), or set `transparent` together with `depthWrite={false}` (and `ctx.clearRect(0, 0, w, h)`). For floor shadows, decals, and light pools, always set `depthWrite={false}` and a slight Y offset / `polygonOffset`.';
+
+export const SERIES_EPISODE_RULE = `Read ${SERIES_CONTEXT_FILE} before planning or editing this episode. Follow its premise and episode direction. Profile kind "character" marks a main character, "supporting" marks a supporting character, and "setting" marks a location. Build the story around the selected main characters. Profiles link to assets by ID. Use the existing files directly when their corresponding elements appear. CRITICAL CHARACTER & STYLE CONSISTENCY: If referenceImages or referenceCode are present in ${SERIES_CONTEXT_FILE} (copied locally into series-refs/ and series-refs/code/), you MUST open and visually inspect the reference images in series-refs/ AND read the previous episode's character/sprite/style code in series-refs/code/ BEFORE writing any code or generating any images. Reuse or directly copy and adapt the previous episode's exact character drawing code, proportions, facial features, outfit, color palette, outline thickness, and rendering technique — NEVER redesign recurring characters from scratch even if you are a different agent or model. If previousEpisodeAssets is present, you may also inspect and copy reusable visual assets from previous episodes into this project folder when they fit. If previousStyleId is present and no new style was selected, keep the visual style consistent with previous episodes. If previousEpisode is present, continue from its approved recap. If previousEpisode is null, write a self-contained story. Use the context file at authoring time and keep the composition runnable with the copied visual assets alone. Whenever you finish creating or updating this episode's story or video, include a concise continuity recap (what happened, the characters' current situation, and unresolved plot points) in the video's language at the end of your reply, inside a plain-text code block with ${SERIES_RECAP_START} and ${SERIES_RECAP_END} on separate lines.`;
 
 const NOTE_LABELS: [keyof Style['notes'], string][] = [
   ['camera', 'Camera'],
@@ -49,6 +54,7 @@ export function buildProjectBrief(
   p: Project,
   style: Style | null,
   settings: Pick<Settings, 'fps' | 'frameCheck' | 'renderAcceleration' | 'renderTarget'>,
+  options: { seriesEpisode?: boolean } = {},
 ): string {
   // GPU encoding unless the user picked the CPU; both tools fall back to the CPU without a GPU encoder.
   const gpu = settings.renderAcceleration !== 'cpu';
@@ -60,8 +66,8 @@ export function buildProjectBrief(
   const remotion = !template && style?.engine === 'remotion';
   const renderInstruction = cloud
     ? [
-        '- Render target is Cloud: do NOT run a full video render locally (`hyperframes render` / `remotion render`). Make sure `tayang.json` and the entry composition are ready so Tayang can render the final video in the cloud.',
-        '- Cloud render compatibility: if you add `hyperframes` to `package.json`, pin it to `0.9.89` (or `^0.9.10`, never `0.10.x`+), and only use packages supported by the cloud worker.',
+        '- Render target is Cloud: do NOT run a full video render locally (`hyperframes render` / `remotion render`). Make sure `tayang.json` includes `"engine": "hyperframes"` or `"engine": "remotion"` (with `"render"` as an argv array ending in `"{output}"`) and the entry composition is ready so Tayang can render the final video in the cloud.',
+        '- Cloud render compatibility: only use packages supported by the cloud worker — for HyperFrames pin `hyperframes` to `0.9.89` (or `^0.9.10`, never `0.10.x`+); for Remotion use `remotion` / `@remotion/*` `4.0.539`, `react` / `react-dom` `19.2.0`, `three` `0.187.0`, `@react-three/fiber` `9.8.2`.',
       ]
     : template
       ? [
@@ -85,6 +91,7 @@ export function buildProjectBrief(
     `- Format: ${p.format}, ${settings.fps} fps`,
     `- Video language: ${LANGUAGE[p.language]}. All on-screen text and voice-over are in ${LANGUAGE[p.language]}.`,
     '',
+    ...(options.seriesEpisode ? ['## Series episode', SERIES_EPISODE_RULE, ''] : []),
     '## How to work',
     template
       ? '- Follow STYLE.md for the toolchain; install and render with the commands in tayang.json.'
@@ -97,6 +104,7 @@ export function buildProjectBrief(
     `- ${LAYERS_RULE}`,
     `- ${POST_RULE}`,
     `- ${AI_ASSETS_RULE}`,
+    ...(style?.engine === 'remotion' ? [`- ${THREE_TRANSPARENCY_RULE}`] : []),
     ...renderInstruction,
     '',
     '## Style',

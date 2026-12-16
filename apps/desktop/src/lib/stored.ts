@@ -33,6 +33,7 @@ export const STORED_KEYS = [
   'chat.settingTemplate',
   'chat.templateFailed',
   'chat.topicStarted',
+  'chat.seriesStarted',
   'autopilot.slot.stopped',
   'autopilot.slot.noTopic',
   'autopilot.slot.noRender',
