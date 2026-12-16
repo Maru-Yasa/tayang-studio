@@ -344,6 +344,7 @@ impl Db {
             "agentModels": {},
             "voiceSource": "tayang",
             "renderAcceleration": "gpu",
+            "renderTarget": "local",
         })
     }
 

@@ -443,6 +443,15 @@ pub enum RenderAcceleration {
     Cpu,
 }
 
+/// Where renders run by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum RenderTarget {
+    #[default]
+    Local,
+    Cloud,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -495,6 +504,9 @@ pub struct Settings {
     /// GPU or CPU encoding for renders (Tayang's and the agent's).
     #[serde(default)]
     pub render_acceleration: RenderAcceleration,
+    /// Where renders run by default.
+    #[serde(default)]
+    pub render_target: RenderTarget,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

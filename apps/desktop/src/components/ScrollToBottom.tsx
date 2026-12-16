@@ -2,7 +2,7 @@ import { useEffect, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowDown } from 'lucide-react';
 
-const FAR = 200;
+const FAR = 120;
 
 /** Sent to the scroll container when the pill is clicked: the list follows new messages again. */
 export const STICK_EVENT = 'tayang:stick';

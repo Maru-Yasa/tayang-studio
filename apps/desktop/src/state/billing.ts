@@ -212,3 +212,8 @@ export const useBilling = create<BillingStore>((set, get) => {
     },
   };
 });
+
+/** Whether this account's plan can use cloud render (Creator or Pro only). */
+export function canCloudRender(plan: string | null | undefined): boolean {
+  return plan === 'creator' || plan === 'pro';
+}

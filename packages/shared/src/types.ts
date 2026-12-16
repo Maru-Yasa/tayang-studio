@@ -251,6 +251,9 @@ export interface FileInfo {
 /** What renders encode the video with; `gpu` falls back to the CPU without a usable GPU encoder. */
 export type RenderAcceleration = 'gpu' | 'cpu';
 
+/** Where renders run by default: on this computer or in the cloud; missing: local. */
+export type RenderTarget = 'local' | 'cloud';
+
 export interface Settings {
   workingFolder: string;
   defaultAgent: AgentId;
@@ -287,6 +290,8 @@ export interface Settings {
   voiceSource?: VoiceSource;
   /** GPU or CPU encoding for renders, Tayang's and the agent's; missing: gpu. */
   renderAcceleration?: RenderAcceleration;
+  /** Where renders run by default; missing: local. */
+  renderTarget?: RenderTarget;
 }
 
 /** Tayang credits, the user's own ElevenLabs, Fish Audio or Gemini key, or VoiceStudio running on this computer. */

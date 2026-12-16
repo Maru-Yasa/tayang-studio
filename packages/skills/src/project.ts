@@ -48,15 +48,35 @@ export const REMOTION_GPU_FLAG = '--hardware-acceleration=if-possible';
 export function buildProjectBrief(
   p: Project,
   style: Style | null,
-  settings: Pick<Settings, 'fps' | 'frameCheck' | 'renderAcceleration'>,
+  settings: Pick<Settings, 'fps' | 'frameCheck' | 'renderAcceleration' | 'renderTarget'>,
 ): string {
   // GPU encoding unless the user picked the CPU; both tools fall back to the CPU without a GPU encoder.
   const gpu = settings.renderAcceleration !== 'cpu';
+  const cloud = settings.renderTarget === 'cloud';
   const hfFlag = gpu ? ` ${HYPERFRAMES_GPU_FLAG}` : '';
   const rmFlag = gpu ? ` ${REMOTION_GPU_FLAG}` : '';
   const template = !!style?.template;
   // A copied style decides its own engine; only a template's own toolchain overrides it.
   const remotion = !template && style?.engine === 'remotion';
+  const renderInstruction = cloud
+    ? [
+        '- Render target is Cloud: do NOT run a full video render locally (`hyperframes render` / `remotion render`). Make sure `tayang.json` and the entry composition are ready so Tayang can render the final video in the cloud.',
+        '- Cloud render compatibility: if you add `hyperframes` to `package.json`, pin it to `0.9.89` (or `^0.9.10`, never `0.10.x`+), and only use packages supported by the cloud worker.',
+      ]
+    : template
+      ? [
+          '- When a version is ready, render it with the command in tayang.json so Tayang can show it.' +
+            (gpu
+              ? ` When that command is a HyperFrames render add \`${HYPERFRAMES_GPU_FLAG}\`, and when it is a Remotion render add \`${REMOTION_GPU_FLAG}\`: the user picked GPU encoding.`
+              : ` Encode on the CPU: leave out \`${HYPERFRAMES_GPU_FLAG}\` and \`--hardware-acceleration\`, the user picked it.`),
+        ]
+      : remotion
+        ? [
+            `- When a version is ready, render it with \`npx remotion render <entry> <composition> renders/${p.slug || slugify(p.title)}-<n>.mp4${rmFlag}\` so Tayang can show it.`,
+          ]
+        : [
+            `- When a version is ready, render it with \`npx -y hyperframes@0.9.10 render --output renders/${p.slug || slugify(p.title)}-<n>.mp4${hfFlag}\` so Tayang can show it.`,
+          ];
   const lines = [
     `# ${p.title}`,
     '',
@@ -77,20 +97,7 @@ export function buildProjectBrief(
     `- ${LAYERS_RULE}`,
     `- ${POST_RULE}`,
     `- ${AI_ASSETS_RULE}`,
-    ...(template
-      ? [
-          '- When a version is ready, render it with the command in tayang.json so Tayang can show it.' +
-            (gpu
-              ? ` When that command is a HyperFrames render add \`${HYPERFRAMES_GPU_FLAG}\`, and when it is a Remotion render add \`${REMOTION_GPU_FLAG}\`: the user picked GPU encoding.`
-              : ` Encode on the CPU: leave out \`${HYPERFRAMES_GPU_FLAG}\` and \`--hardware-acceleration\`, the user picked it.`),
-        ]
-      : remotion
-        ? [
-            `- When a version is ready, render it with \`npx remotion render <entry> <composition> renders/${p.slug || slugify(p.title)}-<n>.mp4${rmFlag}\` so Tayang can show it.`,
-          ]
-        : [
-            `- When a version is ready, render it with \`npx -y hyperframes@0.9.10 render --output renders/${p.slug || slugify(p.title)}-<n>.mp4${hfFlag}\` so Tayang can show it.`,
-          ]),
+    ...renderInstruction,
     '',
     '## Style',
     style ? styleSection(style) : 'No style selected. Choose a clean, readable look and keep it consistent.',
