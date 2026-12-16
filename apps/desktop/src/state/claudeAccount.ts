@@ -1,6 +1,5 @@
 import { create } from 'zustand';
 import { claudeSignIn, claudeSignInCancel, claudeSignOut, getClaudeAccount, onClaudeSignInUrl, type ClaudeAccount } from '@/lib/claudeAccount';
-import { track } from '@/lib/analytics';
 
 /** Rust's answer when the user pressed Cancel: not an error to show. */
 const CANCELLED = 'cancelled';
@@ -41,7 +40,6 @@ export const useClaudeAccount = create<ClaudeAccountState>((set, get) => ({
     try {
       const account = await claudeSignIn();
       set({ account });
-      track('claude signed in', { plan: account.plan });
       return account.signedIn;
     } catch (e) {
       const why = message(e);

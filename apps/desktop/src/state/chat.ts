@@ -20,7 +20,7 @@ import {
 } from '@/lib/ipc';
 import { onAgentAction, onAgentUpdate, onPermission, onQuestion, type AgentAction } from '@/lib/events';
 import { extractA2ui } from '@/a2ui/parse';
-import { agentErrorText, AGENT_NAMES, trackAgentError } from '@/lib/agents';
+import { agentErrorText, AGENT_NAMES } from '@/lib/agents';
 import { i18n, uiLanguage } from '@/i18n';
 import { stored } from '@/lib/stored';
 import { finishedRender } from '@/lib/renderCheck';
@@ -31,7 +31,6 @@ import { localClock } from '@/lib/time';
 import { useApp } from '@/state/app';
 import { refreshJobs, useJobs } from '@/state/jobs';
 import { renderArgvOf, useRender } from '@/state/render';
-import { track } from '@/lib/analytics';
 
 
 /** A project chat's turns show up on the Agents board as this build job. */
@@ -574,7 +573,6 @@ export const useChat = create<ChatState>((set, get) => {
     if ((turnSeq.get(chatId) ?? 0) !== seq || get().streaming[chatId]) return;
     if (info) {
       writeJob(chatId, 'done', info.name);
-      track('video rendered', { by: 'agent', agent: chatAgent.get(chatId) ?? 'unknown' });
       return;
     }
     // The agent's last word, past any system line that landed after it (a busy note, a schedule line).
@@ -650,7 +648,6 @@ export const useChat = create<ChatState>((set, get) => {
     endTurnImages(chatId, turnMessage(chatId)?.id, false);
     set((s) => ({ started: { ...s.started, [chatId]: false } }));
     // Saved in English; the chat and the job board say it in the user's language when they show it.
-    trackAgentError(u.message, chatAgent.get(chatId) ?? 'claude');
     const text = agentErrorText(u.message, chatAgent.get(chatId) ?? 'claude', 'en');
     writeJob(chatId, 'failed', text);
     const sys = localMessage(chatId, 'system', [{ type: 'text', text }]);

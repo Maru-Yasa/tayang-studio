@@ -12,7 +12,6 @@ vi.mock('@/lib/ipc', () => ({
   apiSave: vi.fn(),
   engineInstall: vi.fn(),
 }));
-vi.mock('@/lib/analytics', () => ({ track: vi.fn() }));
 const load = vi.fn().mockResolvedValue(undefined);
 vi.mock('@/state/models', () => ({ useModels: { getState: () => ({ load }) } }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn().mockResolvedValue(() => {}) }));

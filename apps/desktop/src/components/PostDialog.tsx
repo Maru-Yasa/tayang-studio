@@ -15,7 +15,6 @@ import { cloudErrorCode, platformName, socialAccounts, socialPost, socialPostSta
 import { listProjects } from '@/lib/ipc';
 import { captionOf, readPostDraft, TITLE_MAX, type PostDraft } from '@/lib/postDraft';
 import { useApp } from '@/state/app';
-import { track } from '@/lib/analytics';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const dateValue = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -137,7 +136,6 @@ export function PostDialog({
     started.current = false;
     setAsked(true);
     onAskAgent();
-    track('post draft asked');
   };
   const writing = asked && agentBusy;
 
@@ -150,11 +148,6 @@ export function PostDialog({
     try {
       const result = await socialPost({ projectId: project.id, title: title.trim() || null, caption: caption.trim(), accountIds: [...picked], scheduledAt: at, clientRequestId: requestId });
       setPhase({ kind: 'done', result });
-      track('video posted', {
-        accounts: picked.size,
-        scheduled: result.status === 'scheduled',
-        platforms: [...new Set((accounts ?? []).filter((a) => picked.has(a.id)).map((a) => a.platform))].sort().join(','),
-      });
       const fresh = (await listProjects().catch(() => [])).find((p) => p.id === project.id);
       if (fresh) onPosted(fresh);
       useApp.getState().bumpProjects();
@@ -164,7 +157,6 @@ export function PostDialog({
     } catch (e) {
       // The same request id stays for the retry: a post that did go out is found, not made again.
       setError(cloudErrorCode(e));
-      track('video post failed', { error: cloudErrorCode(e) });
       setPhase({ kind: 'form' });
     }
   };
