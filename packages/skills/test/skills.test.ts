@@ -206,10 +206,10 @@ describe('brief', () => {
     expect(b).toContain('npx hyperframes');
     // GPU encoding unless the user picked the CPU.
     expect(b).toContain(
-      'When a version is ready, render it with `npx -y hyperframes@0.9.10 render --output renders/promo-<n>.mp4 --gpu` so Tayang can show it.',
+      'When a version is ready, render it with `npx -y hyperframes@0.9.89 render --output renders/promo-<n>.mp4 --gpu` so Tayang can show it.',
     );
     expect(buildProjectBrief(project, STYLE, { ...settings, renderAcceleration: 'cpu' })).toContain(
-      'render it with `npx -y hyperframes@0.9.10 render --output renders/promo-<n>.mp4` so',
+      'render it with `npx -y hyperframes@0.9.89 render --output renders/promo-<n>.mp4` so',
     );
     expect(FRAME_CHECK_PROMPT).toContain(FRAMES_CHECKED_TOKEN);
   });

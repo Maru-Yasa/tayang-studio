@@ -1011,7 +1011,7 @@ pub fn render_args(folder: &Path, gpu: bool) -> Vec<String> {
     let out = folder.join("renders").join(format!("render-{secs}.mp4"));
     vec![
         "-y".into(),
-        "hyperframes@0.9.10".into(),
+        "hyperframes@0.9.89".into(),
         "render".into(),
         "--output".into(),
         out.to_string_lossy().into_owned(),
@@ -2128,7 +2128,7 @@ mod tests {
     fn render_args_sets_output_into_renders() {
         let folder = Path::new("proj dir");
         let args = render_args(folder, false);
-        assert_eq!(&args[..3], ["-y", "hyperframes@0.9.10", "render"]);
+        assert_eq!(&args[..3], ["-y", "hyperframes@0.9.89", "render"]);
         let i = args.iter().position(|a| a == "--output").unwrap();
         assert!(Path::new(&args[i + 1]).starts_with(folder.join("renders")));
         assert!(args[i + 1].ends_with(".mp4"));
@@ -2139,7 +2139,7 @@ mod tests {
     #[test]
     fn accelerate_adds_or_drops_the_gpu_flag_of_hyperframes_and_remotion_renders() {
         let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let hf = v(&["npx", "-y", "hyperframes@0.9.10", "render", "--output", "{output}"]);
+        let hf = v(&["npx", "-y", "hyperframes@0.9.89", "render", "--output", "{output}"]);
         assert_eq!(accelerate(&hf, true).last().unwrap(), "--gpu");
         assert_eq!(accelerate(&accelerate(&hf, true), true).iter().filter(|a| *a == "--gpu").count(), 1);
         assert_eq!(accelerate(&v(&["npx", "hyperframes", "render", "--gpu"]), false), v(&["npx", "hyperframes", "render"]));
