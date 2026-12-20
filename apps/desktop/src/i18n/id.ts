@@ -1270,6 +1270,7 @@ export const id: Translations = {
     cloudFailed: 'Render cloud gagal',
     cloudRender: 'Render cloud',
     cloudRendering: 'Mengrender di cloud…',
+    retryCloudDownload: 'Unduh ulang video',
     showQuote: 'Tampilkan kuotasi',
     quoteTitle: 'Kuotasi Render Cloud',
     quoteDialogTitle: 'Detail Kuotasi',

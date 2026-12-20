@@ -8,7 +8,7 @@ import { Button } from '@/components/Button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Oyen } from '@/components/Oyen';
 import { cn } from '@/lib/utils';
-import { cloudRenderCancel, runCloudRenderToLocal, type RenderQuote, type RenderJob } from '@/lib/cloud';
+import { cloudRenderCancel, downloadCloudRender, runCloudRenderToLocal, type RenderQuote, type RenderJob } from '@/lib/cloud';
 import { useApp } from '@/state/app';
 import { useBilling, canCloudRender } from '@/state/billing';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -171,6 +171,7 @@ export function Preview({
   const [cloudRenderJob, setCloudRenderJob] = useState<RenderJob | null>(null);
   const [cloudRenderLoading, setCloudRenderLoading] = useState(false);
   const [cloudRenderError, setCloudRenderError] = useState<string | null>(null);
+  const [downloadJob, setDownloadJob] = useState<RenderJob | null>(null);
   const [cloudRenderDialogData, setCloudRenderDialogData] = useState<RenderQuote | null>(null);
   const [cloudRenderDeclaredSeconds, setCloudRenderDeclaredSeconds] = useState(0);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -360,16 +361,22 @@ export function Preview({
     setCloudRenderError(null);
     setCloudRenderLoading(true);
     setCloudRenderJob(null);
+    setDownloadJob(null);
+    let completed: RenderJob | null = null;
     useRender.getState().start(projectId, { source: 'tayang' });
     try {
       await runCloudRenderToLocal(projectId, cloudRenderDeclaredSeconds, {
         onQuote: (quote) => setCloudRenderDialogData(quote),
-        onJob: (job) => setCloudRenderJob(job),
+        onJob: (job) => {
+          setCloudRenderJob(job);
+          if (job.status === 'done') completed = job;
+        },
       });
       setCloudRenderOpen(false);
       void advanceProject(projectId, 'rendered');
       void load();
     } catch (e) {
+      if (completed) setDownloadJob(completed);
       const code = e instanceof Error ? e.message : String(e);
       setCloudRenderOpen(false);
       setCloudRenderError(code === 'cloud_unavailable' ? t('preview.cloudUnavailable') : code);
@@ -378,6 +385,28 @@ export function Preview({
       useRender.getState().end(projectId);
     }
   };
+
+  const retryDownload = async () => {
+    if (!downloadJob) return;
+    setCloudRenderLoading(true);
+    setCloudRenderError(null);
+    try {
+      await downloadCloudRender(projectId, downloadJob);
+      setDownloadJob(null);
+      await advanceProject(projectId, 'rendered');
+      void load();
+    } catch (e) {
+      setCloudRenderError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCloudRenderLoading(false);
+    }
+  };
+
+  const downloadRetry = downloadJob && (
+    <Button variant="secondary" onClick={() => void retryDownload()} disabled={cloudRenderLoading}>
+      {t('preview.retryCloudDownload')}
+    </Button>
+  );
 
   const render = async () => {
     if (onRender) return onRender();
@@ -436,6 +465,7 @@ export function Preview({
             {error ?? cloudRenderError}
           </p>
         )}
+        {downloadRetry}
       </div>
     );
   }
@@ -503,6 +533,7 @@ export function Preview({
           <RenderBanner since={run.startedAt} />
         </div>
       )}
+      {downloadRetry}
       {cloudRenderJob && (cloudRenderJob.status === 'queued' || cloudRenderJob.status === 'running') && (
         <div className="shrink-0 px-4 pt-4">
           <div role="status" className="flex w-full flex-col gap-1 rounded-md border border-border bg-card px-3 py-2 text-left">

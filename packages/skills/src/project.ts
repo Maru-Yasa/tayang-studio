@@ -67,7 +67,7 @@ export function buildProjectBrief(
   const renderInstruction = cloud
     ? [
         '- Render target is Cloud: do NOT run a full video render locally (`hyperframes render` / `remotion render`). Make sure `tayang.json` includes `"engine": "hyperframes"` or `"engine": "remotion"` (with `"render"` as an argv array ending in `"{output}"`) and the entry composition is ready so Tayang can render the final video in the cloud.',
-        '- Cloud render compatibility: only use packages supported by the cloud worker — for HyperFrames pin `hyperframes` to `0.9.89` (or `^0.9.10`, never `0.10.x`+); for Remotion use `remotion` / `@remotion/*` `4.0.539`, `react` / `react-dom` `19.2.0`, `three` `0.187.0`, `@react-three/fiber` `9.8.2`.',
+        '- Cloud render compatibility: only use packages supported by the cloud worker — for HyperFrames pin `hyperframes` to `0.9.89` (or `^0.9.89`, never `0.10.x`+); for Remotion use `remotion` / `@remotion/*` `4.0.539`, `react` / `react-dom` `19.2.0`, `three` `0.187.0`, `@react-three/fiber` `9.8.2`.',
       ]
     : template
       ? [
@@ -81,7 +81,7 @@ export function buildProjectBrief(
             `- When a version is ready, render it with \`npx remotion render <entry> <composition> renders/${p.slug || slugify(p.title)}-<n>.mp4${rmFlag}\` so Tayang can show it.`,
           ]
         : [
-            `- When a version is ready, render it with \`npx -y hyperframes@0.9.10 render --output renders/${p.slug || slugify(p.title)}-<n>.mp4${hfFlag}\` so Tayang can show it.`,
+            `- When a version is ready, render it with \`npx -y hyperframes@0.9.89 render --output renders/${p.slug || slugify(p.title)}-<n>.mp4${hfFlag}\` so Tayang can show it.`,
           ];
   const lines = [
     `# ${p.title}`,

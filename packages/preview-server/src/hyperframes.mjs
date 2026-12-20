@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { hyperframesPage } from './project.mjs';
 
-export const HYPERFRAMES = 'hyperframes@0.9.10';
+export const HYPERFRAMES = 'hyperframes@0.9.89';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TEMPLATE = path.join(HERE, '..', 'harness', 'hyperframes.html');
 

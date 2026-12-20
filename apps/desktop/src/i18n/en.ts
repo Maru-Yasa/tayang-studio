@@ -1276,6 +1276,7 @@ export const en = {
     cloudFailed: 'Cloud render failed',
     cloudRender: 'Cloud render',
     cloudRendering: 'Rendering in cloud…',
+    retryCloudDownload: 'Retry video download',
     showQuote: 'Show quote',
     quoteTitle: 'Cloud Render Quote',
     quoteDialogTitle: 'Quote Details',
