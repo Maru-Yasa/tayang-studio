@@ -53,7 +53,7 @@ beforeEach(() => {
 
 describe('isRenderTool', () => {
   it.each([
-    ['Run npx -y hyperframes@0.9.10 render --output renders/a-1.mp4', true],
+    ['Run npx -y hyperframes@0.9.89 render --output renders/a-1.mp4', true],
     ['`npx hyperframes render`', true],
     ['npx remotion render src/index.ts Main out/v.mp4', true],
     ['npx -y @remotion/cli render Main', true],

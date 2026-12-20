@@ -1073,7 +1073,15 @@ pub async fn cloud_render_quote(state: State<'_, AppState>, auth: State<'_, Arc<
     let auth = auth.inner().clone();
     let (base, token) = cloud_token(&state, &auth).await?;
     let body = serde_json::json!({ "uploadId": upload_id, "declaredSeconds": declared_seconds });
-    after_cloud(&auth, &base, "quote", crate::cloud::send(auth.client(), reqwest::Method::POST, &base, &token, "/v1/render/quote", Some(&body)).await)
+    let response = auth.client().post(crate::styles_sync::endpoint(&base, "/v1/render/quote"))
+        .bearer_auth(&token).header(reqwest::header::CONTENT_TYPE, "application/json").body(body.to_string()).send().await;
+    match response {
+        Ok(res) if res.status().as_u16() == 422 => {
+            let bytes = res.bytes().await.map_err(|_| cloud_err(crate::cloud::CloudError::Network))?;
+            Err(crate::cloud::render_quote_rejection(&bytes).unwrap_or_else(|| cloud_err(crate::cloud::CloudError::Invalid)))
+        }
+        other => after_cloud(&auth, &base, "quote", crate::cloud::finish(other).await),
+    }
 }
 
 /// Starts a cloud render. Returns `{ render, creditsCharged, usage }`.
@@ -1198,7 +1206,7 @@ pub(crate) fn write_render_zip(folder: &Path, zip_file: &Path) -> CmdResult<()> 
     if !folder.join("tayang.json").exists() && folder.join("index.html").exists() {
         let manifest = serde_json::json!({
             "engine": "hyperframes",
-            "render": ["npx", "-y", "hyperframes@0.9.10", "render", "--output", "{output}"],
+            "render": ["npx", "-y", "hyperframes@0.9.89", "render", "--output", "{output}"],
         });
         zip.start_file("tayang.json", options).map_err(err)?;
         zip.write_all(manifest.to_string().as_bytes()).map_err(err)?;
@@ -1281,7 +1289,6 @@ pub async fn cloud_render_upload_file(_state: State<'_, AppState>, auth: State<'
 #[tauri::command]
 pub async fn cloud_render_download(
     state: State<'_, AppState>,
-    auth: State<'_, Arc<Auth>>,
     project_id: String,
     video_url: String,
     render_id: String,
@@ -1295,28 +1302,15 @@ pub async fn cloud_render_download(
         .collect();
     let name = if safe_id.is_empty() { "output" } else { safe_id.as_str() };
     let dest = renders_dir.join(format!("cloud-{name}.mp4"));
-    let auth = auth.inner().clone();
-    let resp = auth
-        .client()
-        .get(&video_url)
-        .timeout(std::time::Duration::from_secs(600))
-        .send()
-        .await
-        .map_err(|e| {
-            eprintln!("[cloud] download send: {e}");
+    crate::cloud::download_render(&video_url, &dest).await.map_err(|e| match e {
+        crate::cloud::RenderDownloadError::BadUrl => cloud_err(crate::cloud::CloudError::BadUrl),
+        crate::cloud::RenderDownloadError::Network(kind) => {
+            eprintln!("[cloud] render download network failure: {kind}");
             cloud_err(crate::cloud::CloudError::Network)
-        })?;
-    if !resp.status().is_success() {
-        return Err(format!("Cloud render download failed ({})", resp.status()));
-    }
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| {
-            eprintln!("[cloud] download body: {e}");
-            cloud_err(crate::cloud::CloudError::Network)
-        })?;
-    std::fs::write(&dest, &bytes).map_err(err)?;
+        }
+        crate::cloud::RenderDownloadError::Http(status) => format!("Cloud render download failed ({status})"),
+        crate::cloud::RenderDownloadError::File(error) => err(error),
+    })?;
     Ok(path_string(&dest))
 }
 

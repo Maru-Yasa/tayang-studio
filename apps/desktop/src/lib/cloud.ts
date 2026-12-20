@@ -115,6 +115,19 @@ export const cloudRenderUploadFile = (uploadUrl: string, filePath: string) => in
 export const cloudRenderDownload = (projectId: string, videoUrl: string, renderId: string) =>
   invoke<string>('cloud_render_download', { projectId, videoUrl, renderId });
 
+/** Refresh the signed URL once after a network failure, without starting another render. */
+export async function downloadCloudRender(projectId: string, job: RenderJob): Promise<string | null> {
+  if (job.status !== 'done' || !job.videoUrl) return null;
+  try {
+    return await cloudRenderDownload(projectId, job.videoUrl, job.id);
+  } catch (error) {
+    if (cloudErrorCode(error) !== 'network') throw error;
+    const fresh = await cloudRenderGet(job.id);
+    if (fresh.status !== 'done' || !fresh.videoUrl) throw error;
+    return cloudRenderDownload(projectId, fresh.videoUrl, fresh.id);
+  }
+}
+
 export interface CloudRenderCallbacks {
   onQuote?: (quote: RenderQuote) => void;
   onJob?: (job: RenderJob) => void;
@@ -157,6 +170,6 @@ export async function runCloudRenderToLocal(
   if (job.status !== 'done') {
     throw new Error(job.error ?? `Cloud render ${job.status}`);
   }
-  const localPath = job.videoUrl ? await cloudRenderDownload(projectId, job.videoUrl, job.id) : null;
+  const localPath = await downloadCloudRender(projectId, job);
   return { job, localPath };
 }
