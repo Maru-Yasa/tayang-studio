@@ -343,7 +343,8 @@ mod tests {
         let server = std::thread::spawn(move || {
             let (mut socket, _) = listener.accept().unwrap();
             let mut request = [0; 2048];
-            socket.read(&mut request).unwrap();
+            let received = socket.read(&mut request).unwrap();
+            assert!(received > 0);
             write!(socket, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", video.len()).unwrap();
             socket.write_all(&video).unwrap();
         });
