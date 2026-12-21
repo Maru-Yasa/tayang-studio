@@ -24,7 +24,7 @@ import { getChat, listProjects, mediaProbe, mediaRender, previewStatus, renderCo
 import { LANGUAGE_NAMES } from '@/i18n';
 import { projectSendOptions } from '@/lib/openProject';
 import { useApp } from '@/state/app';
-import { canCloudRender, useBilling } from '@/state/billing';
+import { effectiveRenderTarget, useBilling } from '@/state/billing';
 import { runCloudRenderToLocal } from '@/lib/cloud';
 import { headPermission, headQuestion, useChat, type SendOpts } from '@/state/chat';
 import { useUsage } from '@/state/usage';
@@ -176,7 +176,7 @@ export function ChatProject({ chatId, draft, seriesId }: { chatId: string; draft
   };
 
   /** Sends a failed render to the agent; false when the chat can't take a message now. */
-  const askAgentToFixRender = (message: string): boolean => {
+  const askAgentToFixRender = (message: string, target: 'local' | 'cloud'): boolean => {
     if (!project || useChat.getState().streaming[chatId]) return false;
     const visible = t('chat.renderFailedAsk');
     const command = runs?.render.length ? [...(runs.install?.length ? [runs.install] : []), runs.render].map(shellDisplay).join(' && ') : null;
@@ -187,8 +187,10 @@ export function ChatProject({ chatId, draft, seriesId }: { chatId: string; draft
       '```',
       message.trim(),
       '```',
-      ...(command ? [`It ran: ${command}`] : []),
-      'Find the cause and fix the project so it renders. If the video is not built yet, say so and build it first. Then tell the user it is ready to render.',
+      ...(target === 'local' && command ? [`It ran: ${command}`] : []),
+      target === 'cloud'
+        ? 'The selected render target is Cloud. Find and fix the project or cloud configuration so Tayang can retry the cloud render. Do not run a full video render locally. If the video is not built yet, build the composition first.'
+        : 'The selected render target is Local. Find the cause and fix the project so it renders locally. If the video is not built yet, build the composition first. Then tell the user it is ready to render.',
     ].join('\n');
     const promptParts: MessagePart[] = [{ type: 'text', text: detail }];
     const opts = projectSendOptions(project, agent, promptParts);
@@ -198,14 +200,12 @@ export function ChatProject({ chatId, draft, seriesId }: { chatId: string; draft
 
   const renderVideo = async () => {
     if (!project || rendering) return;
+    const target = effectiveRenderTarget(useApp.getState().settings?.renderTarget, useBilling.getState().status?.plan);
     setRendering(true);
     setRenderError(null);
     useRender.getState().start(project.id, { source: 'tayang' });
     try {
-      const useCloud =
-        useApp.getState().settings?.renderTarget === 'cloud' &&
-        canCloudRender(useBilling.getState().status?.plan);
-      if (useCloud) {
+      if (target === 'cloud') {
         await runCloudRenderToLocal(project.id, project.durationSec ?? 0);
       } else {
         await mediaRender(project.id);
@@ -223,7 +223,7 @@ export function ChatProject({ chatId, draft, seriesId }: { chatId: string; draft
         return;
       }
       // The agent made the project, so it is the one to fix it: tell it what failed, in this chat.
-      const asked = askAgentToFixRender(message);
+      const asked = askAgentToFixRender(message, target);
       setRenderError(`${t('chat.couldntRender', { message })}${asked ? ` · ${t('chat.renderSentToAgent')}` : ''}`);
     } finally {
       setRendering(false);

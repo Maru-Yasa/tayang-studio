@@ -217,3 +217,8 @@ export const useBilling = create<BillingStore>((set, get) => {
 export function canCloudRender(plan: string | null | undefined): boolean {
   return plan === 'creator' || plan === 'pro';
 }
+
+/** Cloud requires both an explicit preference and an eligible plan. */
+export function effectiveRenderTarget(target: string | null | undefined, plan: string | null | undefined): 'local' | 'cloud' {
+  return target === 'cloud' && canCloudRender(plan) ? 'cloud' : 'local';
+}

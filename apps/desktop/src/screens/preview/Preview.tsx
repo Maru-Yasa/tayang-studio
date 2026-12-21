@@ -10,7 +10,7 @@ import { Oyen } from '@/components/Oyen';
 import { cn } from '@/lib/utils';
 import { cloudRenderCancel, downloadCloudRender, runCloudRenderToLocal, type RenderQuote, type RenderJob } from '@/lib/cloud';
 import { useApp } from '@/state/app';
-import { useBilling, canCloudRender } from '@/state/billing';
+import { useBilling, canCloudRender, effectiveRenderTarget } from '@/state/billing';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
   assetUrl,
@@ -410,7 +410,7 @@ export function Preview({
 
   const render = async () => {
     if (onRender) return onRender();
-    if (renderTarget === 'cloud' && cloudAvailable) return startCloudRender();
+    if (effectiveRenderTarget(renderTarget, billing?.plan) === 'cloud') return startCloudRender();
     setRendering(true);
     setError(null);
     useRender.getState().start(projectId, { source: 'tayang' });

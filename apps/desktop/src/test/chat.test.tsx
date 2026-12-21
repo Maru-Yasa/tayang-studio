@@ -1,6 +1,8 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
+import * as cloud from '@/lib/cloud';
+import { useBilling } from '@/state/billing';
 import type { AgentUpdate, Chat, PermissionRequest, Project, Settings, Style } from '@tayang/shared';
 
 vi.mock('@/lib/ipc', () => ({
@@ -1011,6 +1013,28 @@ describe('ChatProject render and jobs', () => {
     // The chat shows the short request, not the whole error.
     expect(await screen.findByText('Rendering failed. Find out why, fix it, and tell me when it can render.')).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('Sent to your agent to fix');
+  });
+
+  it('keeps cloud repair requests in the cloud for an eligible account', async () => {
+    const user = userEvent.setup();
+    useApp.setState({ settings: { ...settings, renderTarget: 'cloud' } });
+    useBilling.setState({ status: { plan: 'creator' } as NonNullable<ReturnType<typeof useBilling.getState>['status']> });
+    const renderCloud = vi.spyOn(cloud, 'runCloudRenderToLocal').mockRejectedValue(new Error('cloud-quote-failed'));
+    try {
+      render(<ChatProject chatId="c1" />);
+      await screen.findByText('Kenapa rupiah melemah?', { selector: 'span' });
+      await user.click(screen.getByRole('button', { name: 'Render video' }));
+      await waitFor(() => expect(ipc.agentPrompt).toHaveBeenCalled());
+      const [, parts] = vi.mocked(ipc.agentPrompt).mock.calls[0]!;
+      const sent = parts.map((p) => p.type === 'text' ? p.text : '').join('\n');
+      expect(sent).toContain('Do not run a full video render locally');
+      expect(sent).toContain('cloud-quote-failed');
+      expect(sent).not.toContain('It ran:');
+      expect(ipc.mediaRender).not.toHaveBeenCalled();
+    } finally {
+      renderCloud.mockRestore();
+      useBilling.setState({ status: null });
+    }
   });
 
   it('tracks a turn as a build job: working, needs you, done, failed', async () => {

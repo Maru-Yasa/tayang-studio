@@ -1,6 +1,7 @@
 import type { ChatMessage, MessagePart, Project, Settings, Style, StyleAspect } from '@tayang/shared';
 import { buildProjectBrief } from '@tayang/skills';
 import { listStyles } from '@/lib/ipc';
+import { effectiveRenderTarget, useBilling } from '@/state/billing';
 
 /** The videos the user mentioned in the chat so far: the agent already has their briefs. */
 export const mentionedIn = (messages: ChatMessage[]): string[] => [
@@ -25,7 +26,7 @@ export async function mentionContext(
     out.push({
       type: 'text',
       // i18n-ignore: this goes to the agent, not the user
-      text: `The user attached the video "${p.title}". Its Tayang id is ${p.id}. Its project folder is ${p.folder}.\n\n${buildProjectBrief(p, style, settings)}`,
+      text: `The user attached the video "${p.title}". Its Tayang id is ${p.id}. Its project folder is ${p.folder}.\n\n${buildProjectBrief(p, style, { ...settings, renderTarget: effectiveRenderTarget(settings.renderTarget, useBilling.getState().status?.plan) })}`,
     });
   }
   return out;
