@@ -36,6 +36,12 @@ jobs:
       - name: Test ZIP paths on Windows
         working-directory: apps/desktop/src-tauri
         run: cargo test --locked --release --lib --target x86_64-pc-windows-msvc render_zip_uses_portable_entry_names
+      - name: Install FFmpeg for video fixture
+        shell: pwsh
+        run: |
+          choco install ffmpeg -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Test archive and video download on Windows
         working-directory: apps/desktop/src-tauri
         shell: pwsh
