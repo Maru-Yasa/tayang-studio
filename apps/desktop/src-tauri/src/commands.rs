@@ -1167,6 +1167,26 @@ pub async fn cloud_render_zip(state: State<'_, AppState>, project_id: String) ->
     }))
 }
 
+// ZIP entry names use forward slashes on every platform.
+fn render_zip_name(relative: &Path) -> CmdResult<String> {
+    use std::path::Component;
+    let mut parts = Vec::new();
+    for component in relative.components() {
+        let Component::Normal(part) = component else {
+            return Err("Invalid render project path".into());
+        };
+        let part = part.to_str().ok_or_else(|| "Invalid render project filename".to_string())?;
+        if part.contains('\\') || part.contains('/') || (parts.is_empty() && part.as_bytes().get(1) == Some(&b':')) {
+            return Err("Invalid render project filename".into());
+        }
+        parts.push(part);
+    }
+    if parts.is_empty() {
+        return Err("Empty render project path".into());
+    }
+    Ok(parts.join("/"))
+}
+
 pub(crate) fn write_render_zip(folder: &Path, zip_file: &Path) -> CmdResult<()> {
     use std::fs::File;
     use std::io::{Read, Write};
@@ -1179,7 +1199,7 @@ pub(crate) fn write_render_zip(folder: &Path, zip_file: &Path) -> CmdResult<()> 
 
     // Walk the folder, skip node_modules, out, renders, stills, and .git
     for entry in walkdir(folder) {
-        let rel = entry.strip_prefix(folder).unwrap_or(&entry);
+        let rel = entry.strip_prefix(folder).map_err(err)?;
         // The context guides authoring on this device. Only the assets are render inputs.
         if rel == Path::new(crate::series::CONTEXT_FILE) {
             continue;
@@ -1192,14 +1212,14 @@ pub(crate) fn write_render_zip(folder: &Path, zip_file: &Path) -> CmdResult<()> 
         }) {
             continue;
         }
-        let rel_str = rel.to_string_lossy();
+        let rel_str = render_zip_name(rel)?;
         if entry.is_dir() {
-            zip.add_directory(rel_str.to_string(), options).map_err(err)?;
+            zip.add_directory(rel_str.clone(), options).map_err(err)?;
         } else if entry.is_file() {
             let mut f = File::open(&entry).map_err(err)?;
             let mut buf = Vec::new();
             f.read_to_end(&mut buf).map_err(err)?;
-            zip.start_file(rel_str.to_string(), options).map_err(err)?;
+            zip.start_file(rel_str, options).map_err(err)?;
             zip.write_all(&buf).map_err(err)?;
         }
     }
@@ -2916,6 +2936,20 @@ async fn api_agent_info(app: &AppHandle) -> AgentInfo {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn render_zip_uses_portable_entry_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("project");
+        std::fs::create_dir_all(project.join("src").join("nested")).unwrap();
+        std::fs::write(project.join("src").join("nested").join("index.ts"), "export {}").unwrap();
+        let archive = tmp.path().join("project.zip");
+        write_render_zip(&project, &archive).unwrap();
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(archive).unwrap()).unwrap();
+        assert!(zip.by_name("src/nested/index.ts").is_ok());
+        assert!(zip.by_name("src/nested/").is_ok());
+        assert!(render_zip_name(Path::new("../escape")).is_err());
+    }
+
 
     #[test]
     fn chat_kind_names_what_the_chat_is_for() {
