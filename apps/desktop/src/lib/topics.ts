@@ -6,6 +6,7 @@ import { advanceProject } from '@/lib/projectStatus';
 import { i18n } from '@/i18n';
 import { stored } from '@/lib/stored';
 import { useApp } from '@/state/app';
+import { effectiveRenderTarget, useBilling } from '@/state/billing';
 import { appendSystem, useChat } from '@/state/chat';
 
 export interface TopicIdea {
@@ -114,7 +115,8 @@ function findStyle(styles: Style[], ref: string): Style | undefined {
 }
 
 export async function createTopicProject(idea: TopicIdea, opts: TopicProjectOpts): Promise<{ project: Project; chat: Chat }> {
-  const { settings, agent } = opts;
+  const { agent } = opts;
+  const settings = { ...opts.settings, renderTarget: effectiveRenderTarget(opts.settings.renderTarget, useBilling.getState().status?.plan) };
   const fallbackId = opts.styleId ?? null;
   let style: Style | null = null;
   let styleProblem: string | null = null;
