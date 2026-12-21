@@ -1,0 +1,45 @@
+name: Windows test build
+
+on:
+  push:
+    branches: [fix/windows-render-zip-paths]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6.1.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+          key: windows-test
+      - name: Configure unsigned test bundle
+        shell: pwsh
+        run: |
+          '{"bundle":{"createUpdaterArtifacts":false}}' | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/tauri-test.json"
+      - name: Build Windows installer
+        working-directory: apps/desktop
+        run: pnpm tauri build --target x86_64-pc-windows-msvc --config "$env:RUNNER_TEMP/tauri-test.json"
+      - name: Test ZIP paths on Windows
+        working-directory: apps/desktop/src-tauri
+        run: cargo test --locked --release --lib --target x86_64-pc-windows-msvc render_zip_uses_portable_entry_names
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tayang-studio-windows-test
+          path: |
+            apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+            apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
+          if-no-files-found: error
