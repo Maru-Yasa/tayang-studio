@@ -36,6 +36,15 @@ jobs:
       - name: Test ZIP paths on Windows
         working-directory: apps/desktop/src-tauri
         run: cargo test --locked --release --lib --target x86_64-pc-windows-msvc render_zip_uses_portable_entry_names
+      - name: Test archive and video download on Windows
+        working-directory: apps/desktop/src-tauri
+        shell: pwsh
+        run: |
+          $env:TAYANG_TEST_VIDEO = "$env:RUNNER_TEMP/fixture.mp4"
+          ffmpeg -hide_banner -loglevel error -f lavfi -i "color=c=blue:s=320x568:r=30" -t 2 -c:v libx264 -pix_fmt yuv420p -y $env:TAYANG_TEST_VIDEO
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --release --lib --target x86_64-pc-windows-msvc windows_render_archive_and_download_roundtrip -- --ignored
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
           name: tayang-studio-windows-test
